@@ -1,0 +1,9 @@
+# Experimental merged-driver builder catalog. All patcher branches are pinned to a commit.
+# release | repository | patcher_branch | commit | vgpu_file | gnrl_file | grid_file | modes | label
+# Only combinations verified against the patcher branch are listed. Extra GNRL/GRID .run files
+# must come from NVIDIA; the upstream patch.sh is third-party code run as root.
+17.3|https://github.com/greglechin/vGPU-Unlock-Patcher.git|550.90|8f19e550540dcdeccaded6cb61a71483ea00d509|NVIDIA-Linux-x86_64-550.90.05-vgpu-kvm.run|NVIDIA-Linux-x86_64-550.90.07.run|NVIDIA-Linux-x86_64-550.90.07-grid.run|vgpu-kvm general-merge|17.3 legacy (550.90.05)
+18.0|https://github.com/greglechin/vGPU-Unlock-Patcher.git|570.124|2049bd772afed18befa58a2f8a98e5aca3f8b27c|NVIDIA-Linux-x86_64-570.124.03-vgpu-kvm.run|NVIDIA-Linux-x86_64-570.124.04.run|NVIDIA-Linux-x86_64-570.124.06-grid.run|vgpu-kvm general-merge|18.0 (570.124.03)
+19.4|https://github.com/greglechin/vGPU-Unlock-Patcher.git|580.126|be336bdf5fafbac3c1858b98f168fe0d2ff94247|NVIDIA-Linux-x86_64-580.126.08-vgpu-kvm.run|NVIDIA-Linux-x86_64-580.126.09.run|NVIDIA-Linux-x86_64-580.126.09-grid.run|vgpu-kvm general-merge|19.4 (580.126.08)
+19.5|https://github.com/greglechin/vGPU-Unlock-Patcher.git|580.159|ef59c35b6a02eb8e88c2d911b746046016ff7cde|NVIDIA-Linux-x86_64-580.159.01-vgpu-kvm.run|NVIDIA-Linux-x86_64-580.159.03.run|NVIDIA-Linux-x86_64-580.159.03-grid.run|vgpu-kvm general-merge|19.5 (580.159.01)
+19.6|https://github.com/benjamindoron/vGPU-Unlock-Patcher.git|580.178|3f10e6b359020d6e42b01af3eb7bf27a9bd39f17|NVIDIA-Linux-x86_64-580.178.05-vgpu-kvm.run|NVIDIA-Linux-x86_64-580.178.04.run|NVIDIA-Linux-x86_64-580.178.04-grid.run|vgpu-kvm general-merge|19.6 (580.178.05)

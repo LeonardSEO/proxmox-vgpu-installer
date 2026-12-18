@@ -15,7 +15,7 @@ fi
 
 for cmd in pveversion uname lspci proxmox-boot-tool mokutil apt-get apt-cache dpkg dpkg-query \
     systemctl git update-grub update-initramfs nvidia-smi mdevctl reboot docker qm pvesm \
-    timedatectl zpool findmnt modprobe; do
+    timedatectl zpool findmnt modprobe udevadm curl pct pveam; do
     ln -sf "$ROOT/tests/mocks/mock.sh" "$MOCKBIN/$cmd"
 done
 mkdir -p /root/.cargo/bin && ln -sf "$ROOT/tests/mocks/mock.sh" /root/.cargo/bin/cargo
@@ -36,20 +36,22 @@ A4000='0000:05:00.0 VGA compatible controller [0300]: NVIDIA Corporation GA104GL
 reset_env() {
     rm -rf /var/lib/proxmox-vgpu-installer /etc/apt/sources.list.d/* /etc/modules-load.d/vfio.conf \
         /etc/udev/rules.d/90-vfio-pci.rules /etc/systemd/system/nvidia-* /opt/vgpu_unlock-rs \
-        /etc/vgpu_unlock /etc/kernel/cmdline /root/config.txt
+        /etc/vgpu_unlock /etc/kernel/cmdline /root/config.txt /tmp/mock-pct
     : >"$MOCK_LOG"
     printf 'GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >/etc/default/grub
     printf 'vfio\nvfio_virqfd\n' >/etc/modules
     printf 'vendor_id\t: GenuineIntel\n' >/tmp/cpuinfo
     unset MOCK_ARCH MOCK_ROOTFS MOCK_ZPOOL_FEATURE MOCK_PVE MOCK_KERNEL MOCK_LSPCI MOCK_PBT_STATUS MOCK_SB MOCK_APT_PKGNAMES MOCK_UNITS MOCK_PATCHES MOCK_MISSING
+    unset MOCK_PBT_KERNEL_LIST MOCK_APT_AUTOREMOVE MOCK_CURL_MODE MOCK_CURL_FIXTURE MOCK_CURL_CONTENT MOCK_HEALTH_RC MOCK_PCT_DIR MOCK_PCT_PULL_SOURCE
     export LOG_FILE=/tmp/installer.log
+    export STATE_DIR=/var/lib/proxmox-vgpu-installer STATE_FILE=/var/lib/proxmox-vgpu-installer/state
 }
 
 # Source the libraries for unit tests
 load_libs() {
     SCRIPT_DIR="$ROOT"
     # shellcheck source=/dev/null
-    for f in common system gpu sriov driver unlock licensing extras; do source "$ROOT/lib/$f.sh"; done
+    for f in common system gpu sriov driver unlock licensing extras mirror lxc-browser merged; do source "$ROOT/lib/$f.sh"; done
 }
 
 installer() { bash "$ROOT/proxmox-installer.sh" "$@" 2>&1; }
@@ -238,6 +240,19 @@ assert_not_contains "no -m for installers without it" "$(grep driver-install "$M
 out="$(installer --step 2 --yes --file /tmp/drv/NVIDIA-Linux-x86_64-580.65.05-vgpu-kvm.run)"; rc=$?
 [[ $rc -ne 0 ]] && ok "P4 refuses 19.x driver" || fail "P4 refuses 19.x driver" "$out"
 
+# fake_pci <addr> <vendor> <device> <class> [iommu group]: minimal sysfs entry under $PCI_SYSFS
+fake_pci() {
+    local d="$PCI_SYSFS/$1"
+    mkdir -p "$d"; echo "$2" >"$d/vendor"; echo "$3" >"$d/device"; echo "$4" >"$d/class"
+    if [[ -n "${5:-}" ]]; then
+        mkdir -p "$IOMMU_GROUPS_DIR/$5/devices"; ln -sfn "$IOMMU_GROUPS_DIR/$5" "$d/iommu_group"
+        ln -sfn "$d" "$IOMMU_GROUPS_DIR/$5/devices/$1"
+    fi
+}
+export PCI_SYSFS=/tmp/pcifake IOMMU_GROUPS_DIR=/tmp/iommufake
+rm -rf "$PCI_SYSFS" "$IOMMU_GROUPS_DIR"
+fake_pci 0000:05:00.0 0x10de 0x24b0 0x030000
+
 # Multiple GPUs: select two, pass through the rest (#15, #30, bug: wrong driver/ordering)
 reset_env
 export MOCK_LSPCI="$GTX1650$A4000$T1000"
@@ -414,6 +429,285 @@ installer --step 2 --yes --file /tmp/drv/NVIDIA-Linux-x86_64-620.70.04-vgpu-kvm.
 assert_file_contains "fallback sriov unit" /etc/systemd/system/nvidia-vgpu-sriov.service "ExecStart=/usr/lib/nvidia/sriov-manage -e ALL"
 assert_contains "fallback unit enabled" "$(cat "$MOCK_LOG")" "systemctl enable --now nvidia-vgpu-sriov.service"
 unset MOCK_MISSING MOCK_UNITS
+
+# ---------------------------------------------------------------- 2.2 fixes (blog comments)
+# Passthrough rules match ids and skip bridges, so a NIC at a removed GPU's address stays free
+reset_env
+rm -rf "$PCI_SYSFS" "$IOMMU_GROUPS_DIR"
+fake_pci 0000:01:00.0 0x10de 0x1ff0 0x030000 3
+fake_pci 0000:05:00.0 0x10de 0x24b0 0x030000 7
+fake_pci 0000:05:00.1 0x10de 0x228b 0x040300 7
+fake_pci 0000:00:03.0 0x8086 0x1901 0x060400 7
+export MOCK_LSPCI="$T1000$A4000"
+out="$(installer --step 1 --yes --gpu 1)"; rc=$?
+assert_eq "id-matched passthrough step1" "$rc" "0"
+assert_file_contains "rule matches vendor and device" /etc/udev/rules.d/90-vfio-pci.rules \
+    'KERNELS=="0000:05:00.0", ATTR{vendor}=="0x10de", ATTR{device}=="0x24b0", ATTR{driver_override}="vfio-pci"'
+assert_file_contains "audio function bound" /etc/udev/rules.d/90-vfio-pci.rules 'KERNELS=="0000:05:00.1"'
+assert_not_contains "bridge not bound" "$(cat /etc/udev/rules.d/90-vfio-pci.rules)" '0000:00:03.0'
+assert_not_contains "no address-only rules" "$(cat /etc/udev/rules.d/90-vfio-pci.rules)" 'DRIVERS=="*"'
+assert_not_contains "bridge note not in rules" "$(cat /etc/udev/rules.d/90-vfio-pci.rules)" 'Not binding'
+
+# Uninstall removes the rules, reloads udev, rebuilds initramfs and lists manual vfio-pci ids lines
+mkdir -p /tmp/modprobefake && echo 'options vfio-pci ids=10de:1c03,10de:10f1' >/tmp/modprobefake/vfio.conf
+: >"$MOCK_LOG"
+out="$(MODPROBE_D=/tmp/modprobefake installer --uninstall --yes)"
+[[ ! -f /etc/udev/rules.d/90-vfio-pci.rules ]] && ok "uninstall removes passthrough rules" || fail "uninstall removes passthrough rules" "$out"
+assert_contains "udev reloaded" "$(cat "$MOCK_LOG")" "udevadm control --reload-rules"
+assert_contains "initramfs rebuilt after rule removal" "$(cat "$MOCK_LOG")" "update-initramfs -u -k all"
+assert_contains "manual vfio ids reported" "$out" "ids=10de:1c03"
+
+# Native + vgpu_unlock mix asks first (P4 showing P40 profiles); --yes answers no
+reset_env
+export MOCK_LSPCI="$P4$GTX1650"
+out="$(installer --step 1 --yes --gpu 1,2)"; rc=$?
+[[ $rc -ne 0 ]] && assert_contains "native+unlock mix refused by default" "$out" "natively supported card together" \
+    || fail "native+unlock mix refused by default" "$out"
+
+# Display mode check for workstation cards
+reset_env
+(
+    load_libs
+    A6000VGA='0000:06:00.0 VGA compatible controller [0300]: NVIDIA Corporation GA102GL [RTX A6000] [10de:2230] (rev a1)\n'
+    A6000DC='0000:06:00.0 3D controller [0302]: NVIDIA Corporation GA102GL [RTX A6000] [10de:2230] (rev a1)\n'
+    export MOCK_LSPCI="$A6000VGA"; detect_gpus; SELECTED=(0)
+    assert_contains "display mode warning" "$(check_display_mode 2>&1)" "displaymodeselector"
+    export MOCK_LSPCI="$A6000DC"; detect_gpus; SELECTED=(0)
+    assert_eq "no warning in display-off mode" "$(check_display_mode 2>&1)" ""
+    export MOCK_LSPCI="$P4"; detect_gpus; SELECTED=(0)
+    assert_eq "no warning for Pascal" "$(check_display_mode 2>&1)" ""
+)
+
+# --native-overrides: vgpu_unlock-rs with unlock = false, the driver is not patched
+reset_env
+export MOCK_LSPCI="$P4"
+out="$(installer --step 1 --yes --native-overrides)"; rc=$?
+assert_eq "native overrides step1" "$rc" "0"
+assert_file_contains "unlock disabled" /etc/vgpu_unlock/config.toml "unlock = false"
+assert_file_contains "preload drop-in" /etc/systemd/system/nvidia-vgpu-mgr.service.d/vgpu_unlock.conf "LD_PRELOAD="
+assert_eq "native overrides stored" "$(sed -n 's/^NATIVE_OVERRIDES=//p' /var/lib/proxmox-vgpu-installer/state)" "true"
+(
+    load_libs; remove_vgpu_unlock >/dev/null 2>&1
+    [[ ! -f /etc/vgpu_unlock/config.toml ]] && ok "managed config.toml removed" || fail "managed config.toml removed"
+)
+reset_env
+export MOCK_LSPCI="$P4"
+installer --step 1 --yes >/dev/null
+[[ ! -d /opt/vgpu_unlock-rs ]] && ok "native without flag: no vgpu_unlock" || fail "native without flag: no vgpu_unlock"
+
+# Auto-discovered driver files must be root-owned and not writable by others
+(
+    load_libs
+    f=/tmp/trust.run; : >"$f"; chmod 644 "$f"
+    trusted_file "$f" && ok "root-owned 644 file trusted" || fail "root-owned 644 file trusted"
+    chmod 666 "$f"
+    ! trusted_file "$f" && ok "world-writable file rejected" || fail "world-writable file rejected"
+    chown 65534 "$f"; chmod 644 "$f"
+    ! trusted_file "$f" && ok "non-root file rejected" || fail "non-root file rejected"
+)
+unset PCI_SYSFS IOMMU_GROUPS_DIR
+
+# ------------------------------------------------------------- v2.2 additions
+# Guest versions are complete and the offline release-note parser works.
+assert_eq "every catalog release has Linux and Windows guest versions" \
+    "$(awk -F'|' '!/^#/ && NF && ($6 == "" || $7 == "") { print $1 }' "$ROOT/data/drivers.tsv")" ""
+if command -v python3 >/dev/null 2>&1; then
+    parsed_table="$(python3 "$ROOT/tools/release_notes_table.py" "$ROOT/tests/fixtures/release_notes.html")"
+    assert_contains "release-note table parser" "$parsed_table" "20.2|595.91.04|596.86|595.91.07"
+    assert_contains "release-note parser handles missing guest slots implicitly" "$parsed_table" "20.1|595.71.03|596.36|595.71.05"
+else
+    echo "skip release-note parser tests (python3 missing)"
+fi
+assert_contains "merged catalog lists verified 19.6 branch" "$(installer --list-merged-drivers)" "19.6"
+assert_contains "help lists mirror option" "$(installer --help)" "--mirror"
+
+# OpenZFS 2.4: every new feature must block a downgrade to 6.x.
+reset_env
+(
+    load_libs
+    export MOCK_ROOTFS=zfs MOCK_ZPOOL_FEATURE=active
+    for feature in block_cloning_endian dynamic_gang_header physical_rewrite; do
+        zfs_blocks_kernel 6.14 && ok "zfs 2.4 feature $feature blocks 6.14" || fail "zfs 2.4 feature $feature blocks 6.14"
+        ! zfs_blocks_kernel 7.0 && ok "zfs 2.4 feature $feature allows 7.0" || fail "zfs 2.4 feature $feature allows 7.0"
+    done
+)
+
+# Secure Boot key backup: only key/cert, private permissions, idempotent.
+reset_env
+(
+    load_libs
+    STATE_DIR=/tmp/mokstate MOK_BACKUP_DIR=/tmp/mokstate/backup MOK_KEY=/tmp/mok.key MOK_CERT=/tmp/mok.pub
+    rm -rf /tmp/mokstate /tmp/mok.key /tmp/mok.pub
+    printf 'secret\n' >"$MOK_KEY"; printf 'cert\n' >"$MOK_CERT"
+    backup_secure_boot_keys >/tmp/mok-out 2>&1 || true
+    mapfile -t backups < <(find "$MOK_BACKUP_DIR" -name mok.key -type f 2>/dev/null || true)
+    assert_eq "mok backup contains exactly one key" "${#backups[@]}" "1"
+    if ((${#backups[@]} == 1)); then
+        assert_eq "mok backup dir mode" "$(stat -c %a "$MOK_BACKUP_DIR")" "700"
+        assert_eq "mok backup key mode" "$(stat -c %a "${backups[0]}")" "600"
+        assert_eq "mok backup cert content" "$(cat "${backups[0]%mok.key}mok.pub")" "cert"
+    fi
+    out="$(backup_secure_boot_keys 2>&1)"
+    assert_contains "mok backup idempotent" "$out" "already present"
+)
+
+# Old kernel cleanup: apt preview only, running and pinned kernels stay.
+reset_env
+(
+    load_libs
+    RUNNING_KERNEL=6.14.11-4-pve
+    export MOCK_APT_AUTOREMOVE='Remv proxmox-kernel-6.14.11-4-pve [1]\nRemv proxmox-kernel-6.8.12-9-pve [1]\nRemv proxmox-headers-6.8.12-9-pve [1]\nRemv proxmox-kernel-6.11.0-1-pve [1]\nRemv some-other [1]\n'
+    export MOCK_PBT_KERNEL_LIST='Pinned kernel:\n6.11.0-1-pve\n'
+    out="$(printf 'y\n' | cleanup_old_kernels 2>&1)"
+    log="$(cat "$MOCK_LOG")"
+    assert_contains "cleanup previews old kernel" "$out" "proxmox-kernel-6.8.12-9-pve"
+    assert_contains "cleanup purges old kernel and headers" "$log" "apt-get purge -y -- proxmox-kernel-6.8.12-9-pve proxmox-headers-6.8.12-9-pve"
+    assert_not_contains "cleanup keeps running kernel" "$log" "purge -y -- proxmox-kernel-6.14.11-4-pve"
+    assert_not_contains "cleanup keeps pinned kernel" "$log" "purge -y -- proxmox-kernel-6.11.0-1-pve"
+    assert_not_contains "cleanup ignores unrelated packages" "$log" "purge -y -- some-other"
+    : >"$MOCK_LOG"
+    DRY_RUN=true cleanup_old_kernels >/dev/null 2>&1
+    assert_not_contains "cleanup dry-run does not purge" "$(cat "$MOCK_LOG")" "apt-get purge"
+)
+
+# Interactive GPU override accepts unlock/native answers; no answer still refuses.
+reset_env
+(
+    load_libs
+    export MOCK_LSPCI="$A4000"
+    select_gpus >/tmp/gpu-override-u.log 2>&1 <<<'u'
+    assert_eq "interactive override Yes" "$VGPU_SUPPORT" "Yes"
+    select_gpus >/tmp/gpu-override-n.log 2>&1 <<<'n'
+    assert_eq "interactive override Native" "$VGPU_SUPPORT" "Native"
+    select_gpus >/tmp/gpu-override-a.log 2>&1 <<<''
+    assert_eq "interactive override abort leaves unsupported" "$VGPU_SUPPORT" ""
+)
+
+# FastAPI-DLS healthcheck verifies with the generated certificate and reports failure.
+reset_env
+(
+    load_libs
+    DLS_DIR=/tmp/dls-test DLS_COMPOSE=/tmp/dls-test/docker-compose.yml LICENSE_OUT_DIR=/tmp/lic-test
+    rm -rf "$DLS_DIR" "$LICENSE_OUT_DIR"; mkdir -p "$LICENSE_OUT_DIR"
+    printf 'cert\n' >"$LICENSE_OUT_DIR/fastapi-dls.crt"
+    : >"$MOCK_LOG"
+    check_dls_health 127.0.0.1 8443 1 >/tmp/dls-health.log 2>&1
+    assert_eq "dls healthy exit" "$?" "0"
+    log="$(cat "$MOCK_LOG")"
+    assert_contains "dls curl pins certificate" "$log" "curl -fsS --max-time 5 --cacert $LICENSE_OUT_DIR/fastapi-dls.crt https://127.0.0.1:8443/-/health"
+    assert_not_contains "dls curl is not insecure" "$log" " -k "
+    export MOCK_HEALTH_RC=22
+    check_dls_health 127.0.0.1 8443 1 >/tmp/dls-health-fail.log 2>&1 && fail "dls health failure detected" || ok "dls health failure detected"
+    assert_contains "dls failure gives hint" "$(cat /tmp/dls-health-fail.log)" "healthcheck failed"
+    unset MOCK_HEALTH_RC
+    warn="$(DRIVER_BRANCH=18.0 warn_dls_compat 18.0 2>&1)"
+    assert_contains "dls 18+ warning mentions upstream patcher" "$warn" "gridd-unlock-patcher"
+    assert_eq "dls 17 warning empty" "$(warn_dls_compat 17.0 2>&1)" ""
+)
+
+# Mirror metadata, downloads, guest drivers and HTML challenge rejection.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "skip mirror and LXC metadata tests (python3 missing)"
+else
+reset_env
+(
+    load_libs
+    export MIRROR_FIXTURE="$ROOT/tests/fixtures/mirror.json" MIRROR_DL_BASE="https://mirror.invalid/p"
+    export MOCK_CURL_MODE=ok WORK_DIR=/tmp/mirrorwork STATE_DIR=/tmp/mirrorstate STATE_FILE=/tmp/mirrorstate/state DLS_HEALTH_RETRIES=1
+    rm -rf "$WORK_DIR" "$STATE_DIR"; mkdir -p "$WORK_DIR"
+    spec="$(mirror_resolve_host 20.1 595.71.03)"
+    assert_contains "mirror host resolves original run" "$spec" "|run|NVIDIA-Linux-x86_64-595.71.03-vgpu-kvm.run"
+    guest="$(mirror_resolve_guest 20.1 595.71.03 linux 595.71.05)"
+    assert_contains "mirror guest resolves linux" "$guest" "NVIDIA-Linux-x86_64-595.71.05-grid.run"
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/direct.run" run >/tmp/mirror-direct.log 2>&1
+    assert_file_contains "mirror download writes destination" /tmp/mirrorwork/direct.run "mock driver content"
+    : >"$MOCK_LOG"
+    DRIVER_BRANCH=20.1 C_HOST=595.71.03 C_MD5="" MOCK_CURL_MODE=ok MIRROR_MODE=true
+    obtain_driver >/tmp/mirror-obtain.log 2>&1
+    assert_eq "obtain_driver via mirror exit" "$?" "0"
+    [[ -f "$WORK_DIR/NVIDIA-Linux-x86_64-595.71.03-vgpu-kvm.run" ]] && ok "mirror host driver saved under catalog filename" || fail "mirror host driver saved under catalog filename"
+    assert_contains "mirror opt-in URL used" "$(cat "$MOCK_LOG")" "https://mirror.invalid/p/20.1/"
+    DRIVER_BRANCH=20.1 C_HOST=595.71.03 C_GUEST_LINUX=595.71.05 C_GUEST_WIN=596.36 GUEST_DRIVERS_MODE=both MIRROR_MODE=true
+    download_guest_drivers >/tmp/guest-dl.log 2>&1
+    assert_eq "guest drivers from mirror exit" "$?" "0"
+    [[ -s "$WORK_DIR/guest-drivers/20.1/NVIDIA-Linux-x86_64-595.71.05-grid.run" ]] && ok "linux guest driver downloaded" || fail "linux guest driver downloaded"
+    [[ -s "$WORK_DIR/guest-drivers/20.1/596.36_grid_win10_win11_server2022_dch_64bit_international.exe" ]] && ok "windows guest driver downloaded" || fail "windows guest driver downloaded"
+    export MOCK_CURL_MODE=html LXC_FALLBACK_MODE=false ASSUME_YES=true
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/html.run" run >/tmp/mirror-html.log 2>&1 && fail "HTML mirror response rejected" || ok "HTML mirror response rejected"
+    [[ ! -e /tmp/mirrorwork/html.run && ! -e /tmp/mirrorwork/html.run.part ]] && ok "HTML response leaves no partial file" || fail "HTML response leaves no partial file"
+
+    # Browser-LXC fallback: mocked container creation, pull back, reuse and HTML rejection.
+    export MOCK_CURL_MODE=html MOCK_PCT_DIR=/tmp/mock-pct-lxc LXC_FALLBACK_MODE=true ASSUME_YES=true
+    export LXC_BROWSER_POLL_ATTEMPTS=1 LXC_BROWSER_POLL_INTERVAL=0 STATE_DIR=/tmp/lxcstate
+    rm -rf "$MOCK_PCT_DIR" "$STATE_DIR" /tmp/mirrorwork/lxc.run /tmp/mirrorwork/lxc.run.part; mkdir -p "$STATE_DIR"
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc.run" run >/tmp/lxc-fallback.log 2>&1
+    assert_eq "lxc fallback succeeds with mock" "$?" "0"
+    assert_file_contains "lxc fallback pulls file" /tmp/mirrorwork/lxc.run "mock downloaded driver"
+    assert_contains "lxc container created on first use" "$(cat "$MOCK_LOG")" "pct create 9000"
+    : >"$MOCK_LOG"; rm -f /tmp/mirrorwork/lxc2.run
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc2.run" run >/tmp/lxc-reuse.log 2>&1
+    assert_eq "lxc reuse succeeds" "$?" "0"
+    assert_contains "lxc reuses existing container" "$(cat "$MOCK_LOG")" "pct exec 9000"
+    assert_not_contains "lxc does not create second container" "$(cat "$MOCK_LOG")" "pct create"
+    printf '<!doctype html><html>CrowdSec Challenge</html>\n' >/tmp/pulled-html
+    export MOCK_PCT_PULL_SOURCE=/tmp/pulled-html
+    rm -f /tmp/mirrorwork/lxc3.run /tmp/mirrorwork/lxc3.run.part
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc3.run" run >/tmp/lxc-html.log 2>&1 && fail "lxc HTML pull rejected" || ok "lxc HTML pull rejected"
+    [[ ! -e /tmp/mirrorwork/lxc3.run && ! -e /tmp/mirrorwork/lxc3.run.part ]] && ok "lxc rejected pull cleaned up" || fail "lxc rejected pull cleaned up"
+    unset MOCK_PCT_PULL_SOURCE
+)
+fi
+
+# Experimental merged-driver builder orchestration with a fake local patcher repository.
+reset_env
+if command -v git >/dev/null 2>&1 && command -v /usr/bin/git >/dev/null 2>&1; then
+(
+    load_libs
+    export WORK_DIR=/tmp/mergedwork STATE_DIR=/tmp/mergedstate STATE_FILE=/tmp/mergedstate/state LOG_FILE=/tmp/merged-installer.log MOCK_LOG=/tmp/merged-mock.log
+    MERGED_DIR=/tmp/mergedwork/merged
+    # shellcheck disable=SC2329  # called by run_merged_driver in lib/merged.sh
+    load_selection_state() { VGPU_SUPPORT=Native; NATIVE_OVERRIDES=false; SUPPORTED_BRANCHES=""; }
+    rm -rf "$WORK_DIR" "$STATE_DIR" /tmp/fake-patcher /tmp/fake-merged.tsv /tmp/realgitbin
+    mkdir -p "$WORK_DIR" "$STATE_DIR" /tmp/fake-patcher /tmp/realgitbin
+    ln -s /usr/bin/git /tmp/realgitbin/git
+    (
+        cd /tmp/fake-patcher || exit 1
+        /usr/bin/git init -q
+        /usr/bin/git config user.email test@example.invalid
+        /usr/bin/git config user.name Test
+        cat >patch.sh <<'PATCH'
+#!/bin/bash
+printf 'fake-patch args=%s\n' "$*" >patch-args.txt
+cat >fake-patched.run <<'RUN'
+#!/bin/sh
+printf 'driver-install %s %s\n' "$(basename "$0")" "$*" >> "$MOCK_LOG"
+RUN
+chmod +x fake-patched.run
+PATCH
+        /usr/bin/git add patch.sh
+        /usr/bin/git commit -q -m fake-patcher
+    )
+    sha="$(cd /tmp/fake-patcher && /usr/bin/git rev-parse HEAD)"
+    printf '99.1|/tmp/fake-patcher|fakebranch|%s|NVIDIA-Linux-x86_64-580.159.01-vgpu-kvm.run|NVIDIA-Linux-x86_64-580.159.03.run|NVIDIA-Linux-x86_64-580.159.03-grid.run|vgpu-kvm general-merge|fake test\n' "$sha" >/tmp/fake-merged.tsv
+    : >"$WORK_DIR/NVIDIA-Linux-x86_64-580.159.01-vgpu-kvm.run"
+    : >"$WORK_DIR/NVIDIA-Linux-x86_64-580.159.03.run"
+    chmod 644 "$WORK_DIR"/*.run
+    : >"$MOCK_LOG"
+    MERGED_CATALOG=/tmp/fake-merged.tsv MERGED_RELEASE=99.1 MERGED_MODE=vgpu-kvm MERGED_INSTALL=true
+    state_set STEP "2"; state_set VGPU_SUPPORT Native; state_set SELECTED_GPUS ""; state_set NEEDS_SRIOV false; state_set NATIVE_OVERRIDES false
+    PATH="/tmp/realgitbin:$PATH" run_merged_driver >/tmp/merged-run.log 2>&1
+    assert_eq "merged builder exit" "$?" "0"
+    assert_contains "merged builder reports output" "$(cat /tmp/merged-run.log)" "Merged output ready"
+    assert_contains "merged builder calls patcher with mode" "$(cat "$WORK_DIR/merged/fakebranch/patch-args.txt" 2>/dev/null)" "--repack vgpu-kvm"
+    assert_contains "merged builder installs patched run" "$(cat "$MOCK_LOG")" "driver-install fake-patched.run --dkms -m=kernel -s"
+    assert_eq "merged branch stored" "$(state_get MERGED_BRANCH)" "fakebranch"
+    rm -rf "$WORK_DIR/merged"
+    DRY_RUN=true PATH="/tmp/realgitbin:$PATH" run_merged_driver >/tmp/merged-dry.log 2>&1
+    [[ ! -e "$WORK_DIR/merged/fakebranch" ]] && ok "merged dry-run clones nothing" || fail "merged dry-run clones nothing"
+)
+else
+    echo "skip merged-driver test (git missing)"
+fi
 
 PASS="$(grep -c '^ok' "$RESULTS")" FAIL="$(grep -c '^fail' "$RESULTS")"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

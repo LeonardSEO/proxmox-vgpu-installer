@@ -1,0 +1,38 @@
+{
+  "/foxipan/vGPU/20.1": [
+    {
+      "name": "NVIDIA-GRID-Linux-KVM-595.71.03-595.71.05-596.36",
+      "is_dir": true
+    },
+    {
+      "name": "NVIDIA-GRID-Linux-KVM-595.71.03-595.71.05-596.36.zip",
+      "is_dir": false
+    }
+  ],
+  "/foxipan/vGPU/20.1/NVIDIA-GRID-Linux-KVM-595.71.03-595.71.05-596.36": [
+    {
+      "name": "Host_Drivers",
+      "is_dir": true
+    },
+    {
+      "name": "Guest_Drivers",
+      "is_dir": true
+    }
+  ],
+  "/foxipan/vGPU/20.1/NVIDIA-GRID-Linux-KVM-595.71.03-595.71.05-596.36/Host_Drivers": [
+    {
+      "name": "NVIDIA-Linux-x86_64-595.71.03-vgpu-kvm.run",
+      "is_dir": false
+    }
+  ],
+  "/foxipan/vGPU/20.1/NVIDIA-GRID-Linux-KVM-595.71.03-595.71.05-596.36/Guest_Drivers": [
+    {
+      "name": "NVIDIA-Linux-x86_64-595.71.05-grid.run",
+      "is_dir": false
+    },
+    {
+      "name": "596.36_grid_win10_win11_server2022_dch_64bit_international.exe",
+      "is_dir": false
+    }
+  ]
+}

@@ -52,9 +52,12 @@ Checked against NVIDIA's "Linux with KVM" release notes and the Proxmox wiki:
 
 ## Left out on purpose
 
-| Fork feature | Reason |
+| Fork feature | Decision in 2.2.0 |
 |---|---|
-| Automatic host and guest driver downloads from an Alist mirror | The files are NVIDIA's licensed software redistributed by a third party. The installer uses the official NVIDIA Licensing Portal (`--file`/`--url` with your own location). |
-| Browser-in-LXC downloader (headless Chromium container to fetch files) | Exists only to automate the mirror above; it adds a container, a browser and an HTTP API on the host. |
-| "Merged driver" builder (vGPU-Unlock-Patcher, option 7) | Experimental; needs separate GRID and consumer `.run` files per version and replaces the normal install path. Can be revisited when it is maintained upstream with a stable interface. |
-| `old/` folder with every previous script version | History belongs in git, not in the working tree. |
+| Unofficial Alist mirror downloads | **Now included as opt-in** (`--mirror`, `--guest-drivers`). The NVIDIA Licensing Portal stays the default because the mirror is a third-party host; files are verified with catalog MD5 or `--sha256` where available and HTML/CrowdSec challenges are rejected. |
+| Browser-in-LXC downloader | **Now included as opt-in fallback** (`--lxc-fallback` or interactive yes). Hardened: random passwords, unprivileged container, loopback API, no unauthenticated VNC, URL allowlist and validated `pct pull`, instead of the fork's `123456`/privileged/no-sandbox defaults. Experimental, not validated on real hardware. |
+| "Merged driver" builder (vGPU-Unlock-Patcher) | **Now included as opt-in experiment** (`--merged-driver`, data catalog in `data/merged.tsv`). Pins patcher commits, verifies inputs, keeps the normal flow default and replaces only step 2 when explicitly installed. |
+| `old/` folder with every previous script version | Still omitted; history belongs in git. |
+| `pve-nvidia-vgpu-helper setup` | Inspected package 0.3.1: its setup duplicates package/header checks, writes a different blacklist file and runs an interactive prompt. We keep our idempotent setup and add `blacklist nova`. |
+
+See [FORK-REVIEW.md](FORK-REVIEW.md) for the line-by-line disposition and [GPU-DATABASE.md](GPU-DATABASE.md) for the database audit.

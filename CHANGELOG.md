@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.2.0 - 2026-12
+
+Fixes for problems reported in the comments on the original blog post.
+
+### Fixed
+- Passthrough rules now match vendor and device id as well as the PCI address, and never bind PCI bridges.
+  Before, a NIC that took the address of a removed GPU was bound to vfio-pci.
+- `--uninstall` removes the passthrough rules by default, reloads udev, rebuilds the initramfs, and lists
+  hand-written `options vfio-pci ids=` lines that keep devices bound.
+- Driver files the installer finds on its own must be owned by root and not group/world writable, and are
+  never run with a wrong checksum.
+- `tools/check-upstream.sh` validates remote patch names before comparing them; the CI workflow is read-only.
+
+### Added
+- Complete Linux/Windows guest driver versions for all 45 releases in `data/drivers.tsv`; upstream
+  checking now validates guest columns and reports fork-only GPU IDs.
+- Opt-in unofficial Alist mirror downloads (`--mirror`, `--guest-drivers`, `--lxc-fallback`) with
+  HTML-challenge detection, checksum verification and an optional isolated browser-LXC fallback.
+- Experimental merged-driver builder (`--merged-driver`, `--merged-mode`, `--list-merged-drivers`)
+  with pinned patcher commits and its own catalog (`data/merged.tsv`).
+- Secure Boot key backup (idempotent, root-only) and `--backup-mok`.
+- Safe `--cleanup-kernels`/menu action: previews `apt-get autoremove`, preserves running and pinned
+  kernels and only purges after confirmation.
+- Interactive GPU override prompt for unsupported/unknown cards (`u` for unlock, `n` for Native).
+- Certificate-verified FastAPI-DLS healthcheck in install and status/diagnostics; clearer 18.x+ warning.
+- Warning and confirmation when a native card is combined with a vgpu_unlock card (vgpu_unlock makes the
+  native card look like another model, e.g. a Tesla P4 with P40 profiles).
+- Warning when a workstation card is still in display mode (VGA controller), with the Display Mode
+  Selector command.
+- `--native-overrides` (experimental): profile overrides for native cards through vgpu_unlock-rs with
+  `unlock = false`.
+- Troubleshooting: connected monitors, display mode, Linux guest vIOMMU, guest gcc mismatch, Q profiles for
+  transcoding/CUDA, mixed profile sizes, LXC, unsupported cards.
+
 ## 2.1.0 - 2026-12
 
 Reviewed the open pull requests (#1, #29, #32) and the anomixer fork; see [docs/COMPARISON.md](docs/COMPARISON.md).
@@ -60,6 +94,9 @@ A rewrite that keeps the original two-step flow.
 - Docker is installed with the compose plugin.
 
 ### Fixed
+- OpenZFS 2.4 guard now covers `block_cloning_endian`, `dynamic_gang_header` and `physical_rewrite`.
+- `blacklist nova` added next to `nova_core`/`nova_drm`. `pve-nvidia-vgpu-helper setup` remains unused
+  because our idempotent setup already covers it; see `docs/COMPARISON.md`.
 All 25 open GitHub issues and the bugs listed in [docs/ISSUES.md](docs/ISSUES.md).
 
 ## 1.1

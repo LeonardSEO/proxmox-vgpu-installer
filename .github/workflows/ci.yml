@@ -6,6 +6,9 @@ on:
   schedule:
     - cron: "0 6 * * 1"   # weekly: catches upstream changes (patch repo, base images)
 
+permissions:
+  contents: read
+
 jobs:
   shellcheck:
     runs-on: ubuntu-latest
@@ -14,7 +17,9 @@ jobs:
       - name: shellcheck
         run: |
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -S style \
-            proxmox-installer.sh lib/*.sh tests/*.sh tests/mocks/*.sh tools/*.sh
+            proxmox-installer.sh lib/*.sh tests/*.sh tests/mocks/*.sh tools/*.sh tools/browser-lxc/*.sh
+      - name: python syntax
+        run: python3 -m py_compile tools/*.py tools/browser-lxc/*.py
 
   tests:
     runs-on: ubuntu-latest
@@ -25,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # bullseye (PVE 7) is EOL; its mirrors may be incomplete, so tests skip what they cannot run
-      - run: apt-get update -qq && apt-get install -y -qq python3 openssl unzip >/dev/null || true
+      - run: apt-get update -qq && apt-get install -y -qq python3 openssl unzip git >/dev/null || true
       - run: bash tests/run-tests.sh
 
   data:
@@ -37,6 +42,8 @@ jobs:
           awk -F'|' '!/^#/ && NF != 6 { print FILENAME": line "NR": expected 6 columns"; bad=1 } END { exit bad }' data/gpu_info.psv
           awk -F'|' '!/^#/ && NF && NF != 8 { print FILENAME": line "NR": expected 8 columns"; bad=1 } END { exit bad }' data/drivers.tsv
           awk -F'|' '!/^#/ && $4 !~ /^(Yes|No|Native)$/ { print "gpu_info.psv line "NR": bad vgpu value "$4; bad=1 } END { exit bad }' data/gpu_info.psv
+          awk -F'|' '!/^#/ && NF && ($6 == "" || $7 == "") { print "drivers.tsv line "NR": missing guest version"; bad=1 } END { exit bad }' data/drivers.tsv
+          awk -F'|' '!/^#/ && NF != 9 { print FILENAME": line "NR": expected 9 columns"; bad=1 } END { exit bad }' data/merged.tsv
           cut -d'|' -f2 data/gpu_info.psv | grep -v '^#' | sort | uniq -d | grep . && { echo "duplicate device ids"; exit 1; } || true
       - name: Compare catalog with NVIDIA, Proxmox and vgpu_unlock upstream
         run: bash tools/check-upstream.sh

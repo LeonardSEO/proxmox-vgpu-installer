@@ -218,8 +218,30 @@ obtain_driver() {
         file="$(host_filename "$C_HOST")"
         local candidate
         for candidate in "$WORK_DIR/$file" "$SCRIPT_DIR/$file" "$PWD/$file"; do
-            [[ -f "$candidate" ]] && { DRIVER_FILE="$candidate"; break; }
+            [[ -f "$candidate" ]] || continue
+            if ! trusted_file "$candidate"; then
+                log_warn "Ignoring $candidate: it must be owned by root and not writable by group or others."
+                continue
+            fi
+            DRIVER_FILE="$candidate"; DRIVER_AUTO_FOUND=true; break
         done
+        if [[ -z "$DRIVER_FILE" && "${MIRROR_MODE:-false}" == true ]]; then
+            local spec url kind mirror_name saved
+            spec="$(mirror_resolve_host "$DRIVER_BRANCH" "$C_HOST" || true)"
+            if [[ -z "$spec" ]]; then
+                die "No original host driver for vGPU $DRIVER_BRANCH ($C_HOST) found on the unofficial mirror. Use --file/--url or the NVIDIA portal."
+            fi
+            IFS='|' read -r url kind mirror_name <<<"$spec"
+            if [[ "$kind" == zip ]]; then
+                saved="$WORK_DIR/${mirror_name:-NVIDIA-GRID-Linux-KVM-${C_HOST}.zip}"
+            else
+                saved="$WORK_DIR/$file"
+            fi
+            mirror_download_asset "$url" "$saved" "$kind" || die "Could not download $mirror_name from the unofficial mirror. Download it manually from the NVIDIA portal and pass --file."
+            DRIVER_FILE="$saved"
+            DRIVER_AUTO_FOUND=true
+            [[ "$kind" == zip ]] && extract_zip_driver "$DRIVER_FILE"
+        fi
         if [[ -z "$DRIVER_FILE" ]]; then
             if [[ -z "$C_URL" ]]; then
                 log_error "No download location known for vGPU $DRIVER_BRANCH ($file)."
@@ -237,6 +259,15 @@ obtain_driver() {
     verify_driver
 }
 
+# trusted_file <path>: owned by root and not writable by group or others, so no other
+# local user can swap the file that is executed as root.
+trusted_file() {
+    local owner mode
+    read -r owner mode < <(stat -c '%u %a' "$1" 2>/dev/null) || return 1
+    [[ "$owner" == 0 ]] || return 1
+    (( (8#$mode & 8#022) == 0 ))
+}
+
 verify_driver() {
     [[ "$DRY_RUN" == true ]] && return 0
     [[ -f "$DRIVER_FILE" ]] || die "Driver file $DRIVER_FILE missing"
@@ -250,6 +281,8 @@ verify_driver() {
         sum="$(md5sum "$DRIVER_FILE" | awk '{print $1}')"
         if [[ "$sum" != "$C_MD5" ]]; then
             log_error "MD5 checksum mismatch: expected $C_MD5, got $sum"
+            # A file the installer found on its own is never run with a wrong checksum.
+            [[ "${DRIVER_AUTO_FOUND:-false}" == true ]] && die "Delete $DRIVER_FILE or pass it explicitly with --file."
             ask_yn "Continue with this file anyway?" n || exit 1
         else
             log_info "MD5 checksum verified"
@@ -339,20 +372,8 @@ verify_installation() {
 print_guest_driver_info() {
     printf '\n'
     log_info "Install the matching guest driver inside each VM (the versions must belong to the same vGPU release $DRIVER_BRANCH):"
-    [[ -n "$C_GUEST_LINUX" ]] && log_hint "Linux:   NVIDIA-Linux-x86_64-$C_GUEST_LINUX-grid.run"
-    [[ -n "$C_GUEST_WIN" ]] && log_hint "Windows: ${C_GUEST_WIN}_grid_win10_win11_*_dch_64bit_international.exe"
-    local base="https://storage.googleapis.com/nvidia-drivers-us-public/GRID/vGPU$DRIVER_BRANCH"
-    case "$DRIVER_BRANCH" in
-        17.0) log_hint "$base/NVIDIA-Linux-x86_64-550.54.14-grid.run"
-              log_hint "$base/551.61_grid_win10_win11_server2022_dch_64bit_international.exe" ;;
-        16.4) log_hint "$base/NVIDIA-Linux-x86_64-535.161.07-grid.run"
-              log_hint "$base/538.33_grid_win10_win11_server2019_server2022_dch_64bit_international.exe" ;;
-        16.2) log_hint "$base/NVIDIA-Linux-x86_64-535.129.03-grid.run"
-              log_hint "$base/537.70_grid_win10_win11_server2019_server2022_dch_64bit_international.exe" ;;
-        16.1) log_hint "$base/NVIDIA-Linux-x86_64-535.104.05-grid.run"
-              log_hint "$base/537.13_grid_win10_win11_server2019_server2022_dch_64bit_international.exe" ;;
-        16.0) log_hint "$base/NVIDIA-Linux-x86_64-535.54.03-grid.run"
-              log_hint "$base/536.25_grid_win10_win11_server2019_server2022_dch_64bit_international.exe" ;;
-    esac
+    [[ -n "$C_GUEST_LINUX" ]] && log_hint "Linux:   guest driver version $C_GUEST_LINUX (package file NVIDIA-Linux-x86_64-<version>-grid.run)"
+    [[ -n "$C_GUEST_WIN" ]] && log_hint "Windows: guest driver version $C_GUEST_WIN (package file *_grid_win*_dch_64bit_international.exe)"
+    log_hint "Release notes: https://docs.nvidia.com/vgpu/${DRIVER_BRANCH%%.*}.0/grid-vgpu-release-notes-generic-linux-kvm/index.html"
     log_hint "All guest drivers are in the same NVIDIA Licensing Portal package as the host driver."
 }

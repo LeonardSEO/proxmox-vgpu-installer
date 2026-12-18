@@ -223,6 +223,7 @@ EOF
 blacklist nouveau
 options nouveau modeset=0
 # nova (nova_core/nova_drm) is the new open NVIDIA driver in kernel 7.x
+blacklist nova
 blacklist nova_core
 blacklist nova_drm
 EOF
@@ -308,7 +309,11 @@ ensure_kernel_for_branch() {
 # OpenZFS 2.4 (Proxmox kernel 7.0+, PVE 9.2+) introduced pool features that the ZFS modules of
 # kernel 6.x cannot read. A root pool with such a feature enabled or active cannot be booted
 # with an older kernel: the system drops to the initramfs shell. Extend this list as needed.
-ZFS_24_FEATURES="block_cloning_endian"
+# New pool features introduced in OpenZFS 2.4 (checked against zfs-2.4.0 through
+# zfs-2.4.5: module/zcommon/zfeature_common.c and man/man7/zpool-features.7).
+# block_cloning_endian and physical_rewrite are read-only compatible; dynamic_gang_header
+# is not and is only enabled explicitly, but breaks older kernels just the same.
+ZFS_24_FEATURES="block_cloning_endian dynamic_gang_header physical_rewrite"
 ZFS_24_KERNEL=7.0
 
 root_zfs_pool() {
@@ -357,6 +362,34 @@ secure_boot_enabled() {
     have mokutil && mokutil --sb-state 2>/dev/null | grep_q -i 'SecureBoot enabled'
 }
 
+# Keep a root-only copy of the module signing key and certificate before they are used or
+# replaced. Only the two MOK files are copied, not the whole /var/lib/dkms tree.
+backup_secure_boot_keys() {
+    local backup_root="${MOK_BACKUP_DIR:-$STATE_DIR/mok-backup}" hash dest
+    if [[ ! -f "$MOK_KEY" || ! -f "$MOK_CERT" ]]; then
+        log_warn "No Secure Boot module signing key and certificate found to back up."
+        return 1
+    fi
+    hash="$(sha256sum "$MOK_CERT" | awk '{print $1}')"
+    dest="$backup_root/$hash"
+    if [[ -f "$dest/mok.key" && -f "$dest/mok.pub" ]] \
+        && cmp -s "$MOK_KEY" "$dest/mok.key" && cmp -s "$MOK_CERT" "$dest/mok.pub"; then
+        log_note "Secure Boot key backup already present in $dest"
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        log_note "[dry-run] would back up $MOK_KEY and $MOK_CERT to $dest"
+        return 0
+    fi
+    mkdir -p "$backup_root"
+    chmod 700 "$backup_root"
+    mkdir -p "$dest"
+    chmod 700 "$dest"
+    install -m 0600 "$MOK_KEY" "$dest/mok.key"
+    install -m 0644 "$MOK_CERT" "$dest/mok.pub"
+    log_info "Backed up Secure Boot signing key and certificate to $dest"
+}
+
 # Prepare a module signing key and enroll it. Returns 2 if a reboot is needed for enrollment.
 setup_secure_boot() {
     secure_boot_enabled || return 0
@@ -364,6 +397,9 @@ setup_secure_boot() {
     ensure_packages mokutil openssl dkms
     # Signed boot chain as recommended by the Proxmox wiki (GRUB installs only)
     if [[ "$(detect_bootloader)" == grub ]]; then ensure_packages shim-signed grub-efi-amd64-signed; fi
+    if [[ -f "$MOK_KEY" && -f "$MOK_CERT" ]]; then
+        backup_secure_boot_keys || log_warn "Could not back up the existing Secure Boot key; continuing carefully."
+    fi
     if [[ ! -f "$MOK_KEY" || ! -f "$MOK_CERT" ]]; then
         if [[ "$DRY_RUN" != true ]]; then
             mkdir -p "$(dirname "$MOK_KEY")"
@@ -391,4 +427,44 @@ secure_boot_installer_args() {
     [[ -f "$MOK_KEY" && -f "$MOK_CERT" ]] || die "Secure Boot is enabled but no signing key exists. Run step 1 again."
     # The NVIDIA installer expects a PEM/DER certificate; DER works.
     printf '%s\n' "--module-signing-secret-key=$MOK_KEY" "--module-signing-public-key=$MOK_CERT"
+}
+
+# Remove only old Proxmox kernel/header/module packages that apt-get autoremove reports as
+# unused. The running kernel and a pinned kernel are always preserved. Default answer is no.
+cleanup_old_kernels() {
+    local sim pinned="" pkg
+    local -a proposed=() candidates=()
+    sim="$(LC_ALL=C apt-get -s autoremove 2>/dev/null || true)"
+    mapfile -t proposed < <(awk '/^Remv / {print $2}' <<<"$sim" | grep -E '^(proxmox|pve)-(kernel|headers|modules)' || true)
+    if have proxmox-boot-tool; then
+        pinned="$(proxmox-boot-tool kernel list 2>/dev/null | awk '/^Pinned kernel:/{getline; print $1}' | head -n1 || true)"
+    fi
+    for pkg in "${proposed[@]}"; do
+        [[ -n "$pkg" ]] || continue
+        if [[ "$pkg" == *"$RUNNING_KERNEL"* ]]; then
+            log_note "Keeping running kernel package $pkg"
+            continue
+        fi
+        if [[ -n "$pinned" && "$pkg" == *"$pinned"* ]]; then
+            log_note "Keeping pinned kernel package $pkg"
+            continue
+        fi
+        candidates+=("$pkg")
+    done
+    if ((${#candidates[@]} == 0)); then
+        log_info "No removable old Proxmox kernel packages reported by apt-get autoremove."
+        return 0
+    fi
+    log_warn "The following old kernel packages would be purged:"
+    printf '    %s\n' "${candidates[@]}"
+    if [[ "$DRY_RUN" == true ]]; then
+        log_note "[dry-run] would purge the packages listed above"
+        return 0
+    fi
+    ask_yn "Purge these packages with apt-get purge?" n || {
+        log_note "Kernel cleanup skipped."
+        return 0
+    }
+    run_or_die "Removing old kernel packages" env DEBIAN_FRONTEND=noninteractive apt-get purge -y -- "${candidates[@]}"
+    log_info "Old kernel packages removed."
 }

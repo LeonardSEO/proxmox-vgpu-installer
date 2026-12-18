@@ -5,8 +5,13 @@ VGPU_UNLOCK_REPO="${VGPU_UNLOCK_REPO:-https://github.com/mbilker/vgpu_unlock-rs.
 VGPU_UNLOCK_DIR=/opt/vgpu_unlock-rs
 VGPU_UNLOCK_LIB="$VGPU_UNLOCK_DIR/target/release/libvgpu_unlock_rs.so"
 PROFILE_OVERRIDE=/etc/vgpu_unlock/profile_override.toml
+UNLOCK_CONFIG=/etc/vgpu_unlock/config.toml
 
+# install_vgpu_unlock [overrides-only]
+# overrides-only: for natively supported GPUs. The library is loaded with unlock = false, so the card
+# keeps its own identity and profiles; only profile_override.toml is applied.
 install_vgpu_unlock() {
+    local mode="${1:-unlock}"
     ensure_packages git build-essential curl ca-certificates
 
     if [[ -d "$VGPU_UNLOCK_DIR/.git" ]]; then
@@ -40,9 +45,24 @@ install_vgpu_unlock() {
 Environment=LD_PRELOAD=$VGPU_UNLOCK_LIB
 EOF
     done
+    if [[ "$mode" == overrides-only ]]; then
+        write_file "$UNLOCK_CONFIG" <<'EOF'
+# Managed by proxmox-vgpu-installer (--native-overrides)
+# Native vGPU card: do not spoof another GPU, only apply profile_override.toml.
+unlock = false
+EOF
+        log_warn "Native profile overrides are experimental. If the vGPU services fail, run with --uninstall"
+        log_hint "and remove vgpu_unlock-rs, or delete the drop-ins in /etc/systemd/system/nvidia-vgpu*.service.d/."
+    else
+        rm_managed_unlock_config
+    fi
     install_profile_override_template
     run "Reloading systemd" systemctl daemon-reload || true
-    log_info "vgpu_unlock-rs installed"
+    if [[ "$mode" == overrides-only ]]; then
+        log_info "vgpu_unlock-rs installed (profile overrides only, unlock = false)"
+    else
+        log_info "vgpu_unlock-rs installed"
+    fi
 }
 
 # Template with the most requested overrides, e.g. disabling the 60 fps limiter (#19).
@@ -69,7 +89,15 @@ install_profile_override_template() {
 EOF
 }
 
+# Only remove config.toml when this installer wrote it.
+rm_managed_unlock_config() {
+    [[ -f "$UNLOCK_CONFIG" ]] && grep_q 'Managed by proxmox-vgpu-installer' <"$UNLOCK_CONFIG" \
+        && run "Removing $UNLOCK_CONFIG" rm -f "$UNLOCK_CONFIG"
+    return 0
+}
+
 remove_vgpu_unlock() {
+    rm_managed_unlock_config
     run "Removing vgpu_unlock-rs" rm -rf "$VGPU_UNLOCK_DIR"
     run "Removing systemd drop-ins" rm -f /etc/systemd/system/nvidia-vgpud.service.d/vgpu_unlock.conf \
         /etc/systemd/system/nvidia-vgpu-mgr.service.d/vgpu_unlock.conf

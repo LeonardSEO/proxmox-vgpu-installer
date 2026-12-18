@@ -3,7 +3,7 @@
 
 GPU_DB_FILES=("$SCRIPT_DIR/data/gpu_info.local.psv" "$SCRIPT_DIR/data/gpu_info.psv")
 
-GPU_ADDR=() GPU_DEVID=() GPU_DESC=() GPU_SUPPORT=() GPU_BRANCHES=() GPU_CHIP=()
+GPU_ADDR=() GPU_DEVID=() GPU_DESC=() GPU_SUPPORT=() GPU_BRANCHES=() GPU_CHIP=() GPU_CLASS=()
 SELECTED=()            # indexes into GPU_* arrays
 VGPU_SUPPORT=""        # Yes (vgpu_unlock) | Native | No
 SUPPORTED_BRANCHES=""  # ;-separated major branches supported by every selected GPU
@@ -21,7 +21,7 @@ gpu_lookup() {
 
 detect_gpus() {
     local line addr devid info
-    GPU_ADDR=() GPU_DEVID=() GPU_DESC=() GPU_SUPPORT=() GPU_BRANCHES=() GPU_CHIP=()
+    GPU_ADDR=() GPU_DEVID=() GPU_DESC=() GPU_SUPPORT=() GPU_BRANCHES=() GPU_CHIP=() GPU_CLASS=()
     # -D: full domain address, -nn: numeric ids; class 0300 = VGA, 0302 = 3D controller
     while read -r line; do
         [[ -z "$line" ]] && continue
@@ -31,6 +31,7 @@ detect_gpus() {
         [[ -n "$devid" ]] || continue
         GPU_ADDR+=("$addr")
         GPU_DEVID+=("${devid,,}")
+        if [[ "$line" == *"[0302]"* ]]; then GPU_CLASS+=(0302); else GPU_CLASS+=(0300); fi
         if info="$(gpu_lookup "$devid")"; then
             IFS='|' read -r _ _ desc vgpu driver chip <<<"$info"
             GPU_DESC+=("$desc"); GPU_SUPPORT+=("${vgpu:-No}"); GPU_BRANCHES+=("$driver"); GPU_CHIP+=("${chip:-Unknown}")
@@ -48,6 +49,7 @@ detect_gpus() {
             devid="$(grep -oE '\[10de:[0-9a-fA-F]{4}\]' <<<"$line" | head -n1 | cut -d: -f2 | tr -d ']')"
             [[ -n "$devid" ]] || continue
             GPU_ADDR+=("$addr"); GPU_DEVID+=("${devid,,}")
+            if [[ "$line" == *"3D controller"* ]]; then GPU_CLASS+=(0302); else GPU_CLASS+=(0300); fi
             if info="$(gpu_lookup "$devid")"; then
                 IFS='|' read -r _ _ desc vgpu driver chip <<<"$info"
                 GPU_DESC+=("$desc"); GPU_SUPPORT+=("${vgpu:-No}"); GPU_BRANCHES+=("$driver"); GPU_CHIP+=("${chip:-Unknown}")
@@ -77,6 +79,35 @@ apply_force_support() {
     if [[ -z "${GPU_BRANCHES[$i]}" ]]; then
         GPU_BRANCHES[i]="$(catalog_major_branches)"
     fi
+}
+
+# Interactive alternative to --force-support for a card that is marked No or is unknown.
+# Never forces by itself and never changes --yes/automation behaviour.
+prompt_gpu_override() {
+    local i="$1" choice
+    [[ -z "${FORCE_SUPPORT:-}" ]] || return 0
+    [[ "$ASSUME_YES" != true ]] || return 1
+    printf '\n'
+    log_warn "${GPU_DESC[$i]} [10de:${GPU_DEVID[$i]}] is $(describe_support "$i")."
+    log_note "Forcing support is experimental: vgpu_unlock can only help cards in a supported chip family;"
+    log_note "for example Ampere consumer/workstation cards still have no vGPU support."
+    choice="$(ask "Force this card? type 'u' for vgpu_unlock, 'n' for Native, or Enter to abort" "")"
+    case "${choice,,}" in
+        u|unlock|y|yes)
+            GPU_SUPPORT[i]=Yes
+            [[ -n "${GPU_BRANCHES[$i]}" ]] || GPU_BRANCHES[i]="$(catalog_major_branches)"
+            log_warn "Forcing '${GPU_DESC[$i]}' to vGPU support 'Yes' (interactive override)."
+            ;;
+        n|native)
+            GPU_SUPPORT[i]=Native
+            [[ -n "${GPU_BRANCHES[$i]}" ]] || GPU_BRANCHES[i]="$(catalog_major_branches)"
+            log_warn "Forcing '${GPU_DESC[$i]}' to vGPU support 'Native' (interactive override)."
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    return 0
 }
 
 # Intersection of ;-separated lists
@@ -128,14 +159,15 @@ select_gpus() {
     fi
 
     VGPU_SUPPORT="" SUPPORTED_BRANCHES=""
-    local first=true
+    local first=true has_unlock=false has_native=false
     for i in "${SELECTED[@]}"; do
         if [[ "${GPU_SUPPORT[$i]}" == No || "${GPU_SUPPORT[$i]}" == Unknown ]]; then
+            prompt_gpu_override "$i" || true
             apply_force_support "$i"
         fi
         case "${GPU_SUPPORT[$i]}" in
-            Yes) VGPU_SUPPORT=Yes ;;   # any unlock card means the unlock path is needed
-            Native) [[ "$VGPU_SUPPORT" == Yes ]] || VGPU_SUPPORT=Native ;;
+            Yes) VGPU_SUPPORT=Yes; has_unlock=true ;;   # any unlock card means the unlock path is needed
+            Native) [[ "$VGPU_SUPPORT" == Yes ]] || VGPU_SUPPORT=Native; has_native=true ;;
             *)
                 log_error "${GPU_DESC[$i]} is $(describe_support "$i")."
                 log_hint "If you know it works, re-run with --force-support Yes (vgpu_unlock) or --force-support Native."
@@ -150,6 +182,15 @@ select_gpus() {
         fi
     done
     [[ -n "$SUPPORTED_BRANCHES" ]] || die "The selected GPUs do not share a common vGPU driver branch. Select GPUs of the same generation."
+
+    if [[ "$has_unlock" == true && "$has_native" == true ]]; then
+        log_warn "You selected a natively supported card together with a consumer card that needs vgpu_unlock."
+        log_hint "vgpu_unlock is loaded for every GPU, so the native card can be presented as another model"
+        log_hint "(for example a Tesla P4 offering P40 profiles). Use the native card(s) for vGPU and pass the"
+        log_hint "consumer card through, or use only consumer cards."
+        ask_yn "Continue with this mix anyway?" n || die "Select either native or vgpu_unlock GPUs."
+    fi
+    check_display_mode
 
     for i in "${SELECTED[@]}"; do
         log_info "Selected for vGPU: ${GPU_ADDR[$i]} ${GPU_DESC[$i]}"
@@ -166,13 +207,54 @@ select_gpus() {
     determine_sriov
 }
 
+# Workstation cards with display outputs (RTX A5000/A6000, A40, L40/L40S, RTX Ada and Blackwell
+# workstation cards) ship in display mode, where they show up as a VGA controller [0300] and vGPU does
+# not work. NVIDIA's displaymodeselector switches them to a mode without displays, after which they
+# appear as a 3D controller [0302]. SR-IOV-capable chips are the ones this applies to.
+check_display_mode() {
+    local i
+    for i in "${SELECTED[@]}"; do
+        [[ "${GPU_SUPPORT[$i]}" == Native && "${GPU_CLASS[$i]:-}" == 0300 ]] || continue
+        chip_needs_sriov "${GPU_CHIP[$i]}" || continue
+        log_warn "${GPU_DESC[$i]} (${GPU_ADDR[$i]}) is in display mode (VGA controller)."
+        log_hint "vGPU needs the display outputs disabled. Run NVIDIA's displaymodeselector tool"
+        log_hint "(from the NVIDIA Licensing Portal, 'Display Mode Selector') with --gpumode physical_display_disabled,"
+        log_hint "reboot, and check that lspci lists the card as '3D controller'. See docs/TROUBLESHOOTING.md."
+    done
+    return 0
+}
+
 # Highest supported major branch of the selection, e.g. 16 for Pascal
 max_supported_major() {
     tr ';' '\n' <<<"$SUPPORTED_BRANCHES" | grep -E '^[0-9]+$' | sort -n | tail -n1
 }
 
+IOMMU_GROUPS_DIR="${IOMMU_GROUPS_DIR:-/sys/kernel/iommu_groups}"
+VFIO_RULES=/etc/udev/rules.d/90-vfio-pci.rules
+
 iommu_group_of() {
-    basename "$(readlink -f "/sys/bus/pci/devices/$1/iommu_group" 2>/dev/null)" 2>/dev/null
+    local link
+    link="$(readlink -f "${PCI_SYSFS:-/sys/bus/pci/devices}/$1/iommu_group" 2>/dev/null)" || return 0
+    [[ -n "$link" ]] && basename "$link"
+}
+
+# passthrough_rule <pci address>: udev rule that binds exactly this device to vfio-pci.
+# It matches vendor and device id as well as the address, so a different card (or a NIC)
+# that later appears at the same address is left alone. Bridges are never bound.
+passthrough_rule() {
+    local dev="$1" sys="${PCI_SYSFS:-/sys/bus/pci/devices}/$1" vendor device class
+    vendor="$(cat "$sys/vendor" 2>/dev/null)"; device="$(cat "$sys/device" 2>/dev/null)"
+    class="$(cat "$sys/class" 2>/dev/null)"
+    if [[ "$class" == 0x0604* ]]; then
+        log_note "Not binding PCI bridge $dev to vfio-pci (it stays with the host)." >&2
+        return 0
+    fi
+    if [[ -z "$vendor" || -z "$device" ]]; then
+        log_warn "Cannot read the ids of $dev; skipping it. Bind it by hand if you need passthrough."
+        return 0
+    fi
+    printf 'ACTION=="add", SUBSYSTEM=="pci", KERNELS=="%s", ATTR{vendor}=="%s", ATTR{device}=="%s", ATTR{driver_override}="vfio-pci"\n' \
+        "$dev" "$vendor" "$device"
 }
 
 # Bind every non-selected GPU (and the rest of its IOMMU group) to vfio-pci (#30).
@@ -199,26 +281,27 @@ configure_passthrough() {
             skipped=true
             continue
         fi
-        if [[ -n "$group" && -d "/sys/kernel/iommu_groups/$group/devices" ]]; then
-            for dev in /sys/kernel/iommu_groups/"$group"/devices/*; do
-                rules+=("$(basename "$dev")")
+        if [[ -n "$group" && -d "$IOMMU_GROUPS_DIR/$group/devices" ]]; then
+            for dev in "$IOMMU_GROUPS_DIR/$group"/devices/*; do
+                [[ -e "$dev" ]] && rules+=("$(basename "$dev")")
             done
         else
             rules+=("${GPU_ADDR[$i]}")
             # also the GPU's audio/USB functions
-            for dev in /sys/bus/pci/devices/"${GPU_ADDR[$i]%.*}".*; do
+            for dev in "${PCI_SYSFS:-/sys/bus/pci/devices}/${GPU_ADDR[$i]%.*}".*; do
                 [[ -e "$dev" ]] && rules+=("$(basename "$dev")")
             done
         fi
     done
     ((${#rules[@]})) || return 0
-    {
-        echo "# Managed by proxmox-vgpu-installer - non-vGPU GPUs bound to vfio-pci"
-        printf '%s\n' "${rules[@]}" | sort -u | while read -r dev; do
-            printf 'ACTION=="add", SUBSYSTEM=="pci", KERNELS=="%s", DRIVERS=="*", ATTR{driver_override}="vfio-pci"\n' "$dev"
-        done
-    } | write_file /etc/udev/rules.d/90-vfio-pci.rules
-    log_info "Passthrough configured for: $(printf '%s ' "${rules[@]}" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+    local body
+    body="$(printf '%s\n' "${rules[@]}" | sort -u | while read -r dev; do passthrough_rule "$dev"; done)"
+    if [[ -z "$body" ]]; then
+        log_warn "No device could be bound to vfio-pci."
+        return 0
+    fi
+    printf '# Managed by proxmox-vgpu-installer - non-vGPU GPUs bound to vfio-pci\n%s\n' "$body" | write_file "$VFIO_RULES"
+    log_info "Passthrough configured for: $(grep -oE 'KERNELS=="[^"]+"' <<<"$body" | cut -d'"' -f2 | tr '\n' ' ')"
     [[ "$skipped" == true ]] && log_hint "Tip: move cards to other slots or enable ACS in the BIOS to split IOMMU groups."
     return 0
 }

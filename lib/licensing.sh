@@ -70,12 +70,70 @@ dls_installed() {
     have docker && docker ps -a --format '{{.Names}}' 2>/dev/null | grep_q -x "$DLS_CONTAINER"
 }
 
+# Verify the HTTPS endpoint (and certificate chain) the guests will use. Never use curl -k here.
+check_dls_health() {
+    local host="${1:-}" port="${2:-}" retries="${3:-${DLS_HEALTH_RETRIES:-10}}" ca cert_ok=false attempt
+    [[ -n "$host" ]] || host="$(state_get DLS_HOST)"
+    if [[ -z "$host" && -f "$DLS_COMPOSE" ]]; then
+        host="$(sed -n 's/^[[:space:]]*DLS_URL:[[:space:]]*//p' "$DLS_COMPOSE" | head -n1)"
+    fi
+    [[ -n "$port" ]] || port="$(state_get DLS_PORT)"
+    if [[ -z "$port" && -f "$DLS_COMPOSE" ]]; then
+        port="$(sed -n 's/^[[:space:]]*DLS_PORT:[[:space:]]*//p' "$DLS_COMPOSE" | head -n1)"
+    fi
+    if [[ -z "$host" || -z "$port" ]]; then
+        log_warn "FastAPI-DLS healthcheck skipped: host or port unknown."
+        return 1
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        log_note "[dry-run] would check https://$host:$port/-/health with the generated certificate"
+        return 0
+    fi
+    ca=""
+    if [[ -s "$DLS_DIR/cert/webserver.crt" ]]; then
+        ca="$DLS_DIR/cert/webserver.crt"
+    elif [[ -s "$LICENSE_OUT_DIR/fastapi-dls.crt" ]]; then
+        ca="$LICENSE_OUT_DIR/fastapi-dls.crt"
+    fi
+    if [[ -z "$ca" ]]; then
+        log_warn "FastAPI-DLS healthcheck failed: generated server certificate not found."
+        return 1
+    fi
+    if ! have curl; then
+        log_warn "FastAPI-DLS healthcheck skipped: curl is not available."
+        return 1
+    fi
+    log_info "Checking FastAPI-DLS health at https://$host:$port/-/health ..."
+    for ((attempt = 1; attempt <= retries; attempt++)); do
+        if curl -fsS --max-time 5 --cacert "$ca" "https://$host:$port/-/health" >/dev/null 2>&1; then
+            cert_ok=true
+            break
+        fi
+        ((attempt < retries)) && sleep 1
+    done
+    if [[ "$cert_ok" == true ]]; then
+        log_info "FastAPI-DLS is healthy (certificate verified)."
+        return 0
+    fi
+    log_warn "FastAPI-DLS healthcheck failed after $retries attempt(s)."
+    log_hint "Check the container and its logs: docker compose -f $DLS_COMPOSE logs --tail=50"
+    log_hint "Make sure the host can reach https://$host:$port and the VM-facing certificate SAN matches $host."
+    return 1
+}
+
+warn_dls_compat() {
+    local branch="$1"
+    [[ -n "$branch" ]] && version_ge "${branch%%.*}" 18 || return 1
+    log_warn "vGPU $branch: stock FastAPI-DLS only licenses guests up to 17.x out of the box."
+    log_hint "18.x/19.x need FastAPI-DLS 2.x with gridd-unlock-patcher in the guest; 20.x/21.x is not guaranteed."
+    log_hint "This installer does not patch guest binaries automatically. See docs/TROUBLESHOOTING.md."
+    log_hint "Upstream status: https://git.collinwebdesigns.de/oscar.krause/fastapi-dls"
+    return 0
+}
+
 install_licensing() {
     local branch="${DRIVER_BRANCH:-$(state_get DRIVER_BRANCH)}"
-    if [[ -n "$branch" ]] && version_ge "${branch%%.*}" 18; then
-        log_warn "vGPU $branch: FastAPI-DLS only licenses 17.x and older guest drivers out of the box."
-        log_hint "Newer releases need additional guest-side changes that this script does not apply."
-        log_hint "See https://git.collinwebdesigns.de/oscar.krause/fastapi-dls for the current status."
+    if warn_dls_compat "$branch"; then
         ask_yn "Install FastAPI-DLS anyway?" n || return 0
     fi
 
@@ -146,6 +204,7 @@ volumes:
 EOF
     run_or_die "Pulling $DLS_IMAGE" docker_compose -f "$DLS_COMPOSE" pull
     run_or_die "Starting FastAPI-DLS" docker_compose -f "$DLS_COMPOSE" up -d
+    state_set DLS_HOST "$host"
 
     write_file "$LICENSE_OUT_DIR/license_linux.sh" 0755 <<EOF
 #!/bin/bash
@@ -172,6 +231,7 @@ Start-Sleep -Seconds 5
 & nvidia-smi -q | Select-String "License"
 EOF
     state_set DLS_PORT "$port"
+    check_dls_health "$host" "$port" || log_warn "Licensing server was started, but the healthcheck did not pass yet. Check the logs before using it in VMs."
     log_info "Licensing server running on https://$host:$port"
     log_note "Copy license_linux.sh or license_windows.ps1 together with fastapi-dls.crt from $LICENSE_OUT_DIR into each VM and run it."
 }
@@ -191,6 +251,16 @@ remove_licensing() {
     log_info "Licensing server removed (Docker itself is left installed)"
 }
 
+show_licensing_status() {
+    if dls_installed; then
+        log_info "FastAPI-DLS container: installed"
+        docker ps -a --filter "name=$DLS_CONTAINER" 2>/dev/null || true
+        check_dls_health "" "" "${DLS_HEALTH_RETRIES:-1}" || true
+    else
+        log_note "Not installed"
+    fi
+}
+
 licensing_menu() {
     local status="not installed"
     dls_installed && status="installed"
@@ -205,7 +275,7 @@ licensing_menu() {
         1) install_licensing ;;
         2) remove_licensing_keep_certs; install_licensing ;;
         3) remove_licensing ;;
-        4) if dls_installed; then docker ps -a --filter "name=$DLS_CONTAINER"; else log_note "Not installed"; fi ;;
+        4) show_licensing_status ;;
         *) return 0 ;;
     esac
 }

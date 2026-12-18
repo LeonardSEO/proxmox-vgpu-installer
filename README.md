@@ -116,6 +116,15 @@ Run `./proxmox-installer.sh --help` for the full reference. The interactive menu
 --gpu <n[,n]>               GPU number(s) to use for vGPU; the rest can be passed through
 --force-support Yes|Native  Use a GPU that is missing or marked unsupported in the database
 --skip-kernel-check         Do not pin an older kernel
+--native-overrides          Native GPUs: use profile_override.toml via vgpu_unlock-rs with unlock = false (experimental)
+--mirror                    Download the host driver from the unofficial Alist mirror (opt-in)
+--guest-drivers linux|windows|both  Also download guest drivers from that mirror (requires --mirror)
+--lxc-fallback              On a mirror HTML challenge, use the experimental browser-LXC fallback
+--merged-driver <release>   Experimental merged driver with vGPU-Unlock-Patcher
+--merged-mode <mode>        vgpu-kvm (default) or general-merge
+--list-merged-drivers       Show supported merged-driver combinations
+--backup-mok                Back up the Secure Boot signing key and certificate
+--cleanup-kernels           Preview/remove old unused Proxmox kernel packages
 --yes                       Accept defaults (non-interactive)
 --dry-run                   Preview the installation steps
 --debug                     Show command output
@@ -153,8 +162,23 @@ Run `./proxmox-installer.sh --help` for the full reference. The interactive menu
 - **Licensing**: optional [FastAPI-DLS](https://git.collinwebdesigns.de/oscar.krause/fastapi-dls) container
   with install, reinstall and remove. It generates `license_linux.sh` and `license_windows.ps1` plus the
   server certificate those scripts verify. The installer offers to disable Docker’s iptables handling to avoid conflicts with Proxmox SDN SNAT.
-  - Out of the box FastAPI-DLS only licenses 17.x and older guests.
+  - Out of the box FastAPI-DLS only licenses guests up to 17.x. For 18.x/19.x, FastAPI-DLS 2.x needs
+    `gridd-unlock-patcher` in the guest; 20.x/21.x is not guaranteed. The installer does not patch guest
+    binaries automatically. A certificate-verified `/-/health` check is shown during install and in
+    the licensing status/diagnostics.
   - The host and the VMs must use the same timezone.
+- **Community mirror (unofficial)**: `--mirror` downloads host drivers from
+  `alist.homelabproject.cc/p/foxipan/vGPU/` via its Alist API. This is a third-party host, not NVIDIA;
+  files can be unavailable or replaced by an HTML/CrowdSec challenge. Checksums from the catalog or
+  `--sha256` are still verified. Without `--mirror`, the NVIDIA Licensing Portal remains the default.
+  `--guest-drivers linux|windows|both` saves matching guest installers under the work directory when
+  the mirror offers separate files. `--lxc-fallback` (or an interactive yes) can retry through an
+  isolated browser LXC; this fallback is experimental and needs `pct`/`pveam` and disk space.
+- **Experimental merged driver**: `--merged-driver <release>` builds with the third-party
+  vGPU-Unlock-Patcher (supports 17.3, 18.0, 19.4, 19.5 and 19.6; pinned commits in `data/merged.tsv`).
+  It needs the listed NVIDIA `.run` input(s) via `--file` (or the work directory), is only available after
+  step 1, and replaces the normal step 2 when installed. Pass `--merged-install` for non-interactive
+  installation. See `docs/FORK-REVIEW.md` for the audit of this and other fork features.
 - **State** lives in `/var/lib/proxmox-vgpu-installer/state`, so it no longer matters which directory you
   start from. Logs go to `/var/log/proxmox-vgpu-installer.log`.
 
@@ -166,6 +190,7 @@ Local files take precedence over the bundled data. Both formats use a pipe (`|`)
 |---|---|
 | [`data/drivers.tsv`](data/drivers.tsv) | vGPU release, host version, max kernel, checksum, download URL, guest versions |
 | [`data/gpu_info.psv`](data/gpu_info.psv) | PCI device id, name, `Yes` (unlock) / `Native` / `No`, supported branches, chip |
+| [`data/merged.tsv`](data/merged.tsv) | Experimental merged-driver patcher branches, pinned commits and input files |
 | `data/drivers.local.tsv`, `data/gpu_info.local.psv` | your own additions (not tracked, take precedence) |
 
 - **Check for updates**: `tools/check-upstream.sh` compares the catalog with NVIDIA's release notes, the

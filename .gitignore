@@ -9,6 +9,9 @@ config.txt
 config.txt.migrated
 debug.log
 
+__pycache__/
+*.pyc
+
 # NVIDIA drivers must never be committed
 *.run
 *.zip

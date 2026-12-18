@@ -23,13 +23,20 @@ run_diagnostics() {
                 grep -q 0x10de "$d/vendor" 2>/dev/null && printf 'group %s: %s\n' "${g##*/}" "$(lspci -nns "${d##*/}")"
             done
         done
-        section "vfio rules"; cat /etc/udev/rules.d/90-vfio-pci.rules 2>&1
+        section "vfio rules"; cat "$VFIO_RULES" 2>&1
+        section "vfio-pci ids (modprobe.d)"; grep -HnE 'vfio[-_]pci' "$MODPROBE_D"/*.conf 2>&1
         section "modules";    lsmod | grep -E 'nvidia|vfio|nouveau|mdev'
         section "nvidia-smi"; nvidia-smi 2>&1 | head -n 30; nvidia-smi vgpu 2>&1 | head -n 30
         section "mdevctl types"; mdevctl types 2>&1 | head -n 60
         section "mdev devices";  mdevctl list 2>&1
         section "vgpu_unlock";   ls -l "$VGPU_UNLOCK_LIB" 2>&1; cat /etc/systemd/system/nvidia-vgpu*.service.d/*.conf 2>&1
         section "services";      systemctl status --no-pager nvidia-vgpud nvidia-vgpu-mgr 2>&1 | head -n 40
+        section "fastapi-dls"
+        if [[ -f "$DLS_COMPOSE" ]] || dls_installed; then
+            check_dls_health "" "" 1 2>&1 || true
+        else
+            echo "not installed"
+        fi
         section "journal vgpud"; journalctl -b -u nvidia-vgpud --no-pager 2>&1 | tail -n 40
         section "journal vgpu-mgr"; journalctl -b -u nvidia-vgpu-mgr --no-pager 2>&1 | tail -n 60
         section "dmesg nvidia";  dmesg 2>/dev/null | grep -iE 'nvidia|nvrm|vfio' | tail -n 60
@@ -92,7 +99,22 @@ EOF
     log_hint "Undo: qm set $vmid --delete hookscript,args"
 }
 
+MODPROBE_D="${MODPROBE_D:-/etc/modprobe.d}"
+
+# Hand-written 'options vfio-pci ids=...' lines (an old workaround for multiple GPUs) bind every
+# card with those ids, also after this installer is removed. Report them; never edit them silently.
+report_manual_vfio_ids() {
+    local hits
+    hits="$(grep -HnE '^[[:space:]]*options[[:space:]]+vfio[-_]pci[[:space:]].*ids=' "$MODPROBE_D"/*.conf 2>/dev/null || true)"
+    [[ -n "$hits" ]] || return 0
+    log_warn "Found vfio-pci ids= lines that this installer did not write:"
+    while IFS= read -r line; do log_hint "  $line"; done <<<"$hits"
+    log_hint "They keep binding those devices to vfio-pci. Remove or comment them out if that is no longer"
+    log_hint "wanted, then run: update-initramfs -u -k all && reboot"
+}
+
 uninstall_all() {
+    local initramfs_needed=false
     printf '\n'
     log_info "Remove vGPU installation"
     if have nvidia-uninstall && ask_yn "Remove the NVIDIA host driver?" y; then
@@ -105,15 +127,22 @@ uninstall_all() {
     if [[ -d "$WORK_DIR" ]] && ask_yn "Remove downloaded drivers and patches in $WORK_DIR?" n; then
         run "Removing $WORK_DIR" rm -rf "$WORK_DIR"
     fi
-    if [[ -f /etc/udev/rules.d/90-vfio-pci.rules ]] && ask_yn "Remove vfio-pci passthrough rules?" n; then
-        run "Removing passthrough rules" rm -f /etc/udev/rules.d/90-vfio-pci.rules
+    if [[ -f "$VFIO_RULES" ]] && ask_yn "Remove the vfio-pci passthrough rules (needed if you removed or swapped a card)?" y; then
+        run "Removing passthrough rules" rm -f "$VFIO_RULES"
+        run "Reloading udev rules" udevadm control --reload-rules || true
+        initramfs_needed=true
     fi
+    report_manual_vfio_ids
     if have proxmox-boot-tool && proxmox-boot-tool kernel list 2>/dev/null | grep_q -i pinned \
         && ask_yn "Unpin the kernel?" n; then
         run "Unpinning kernel" proxmox-boot-tool kernel unpin
     fi
     if (dls_installed || [[ -f "$DLS_COMPOSE" ]]) && ask_yn "Remove the licensing server?" n; then
         remove_licensing
+    fi
+    if [[ "${initramfs_needed:-false}" == true ]]; then
+        run "Updating initramfs" update-initramfs -u -k all || log_warn "update-initramfs reported an error"
+        log_hint "Reboot so the devices are released from vfio-pci."
     fi
     state_clear
     log_info "Done. IOMMU kernel parameters and VFIO modules were left in place (harmless)."
