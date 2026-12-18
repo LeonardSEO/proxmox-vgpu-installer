@@ -187,8 +187,7 @@ Run `./proxmox-installer.sh --help` for the full reference. The interactive menu
   step 1, and replaces the normal step 2 when installed. Pass `--merged-install` for non-interactive
   installation. Every input used is checked against its per-file SHA256 in `data/merged.tsv` (columns
   `vgpu_sha256`, `gnrl_sha256`, `grid_sha256`); missing or mismatching hashes stop the build. Add your
-  hashes in `data/merged.local.tsv` (same format, takes precedence) or update the catalog. See
-  `docs/FORK-REVIEW.md` for the audit of this and other fork features.
+  hashes in `data/merged.local.tsv` (same format, takes precedence) or update the catalog.
   The vGPU input hashes for 18.0, 19.4, 19.5 and 19.6 are pinned; GNRL/GRID input hashes are
   intentionally left for the user to pin from their NVIDIA files before using `general-merge`.
 - **State** lives in `/var/lib/proxmox-vgpu-installer/state`, so it no longer matters which directory you
@@ -229,6 +228,4 @@ tests/docker-test.sh      # shellcheck + test suite in Debian 11, 12 and 13 cont
 Run the tests in disposable containers because they modify `/etc`. They run the real installer against mocked Proxmox commands (`tests/mocks/mock.sh`). Add a test for
 every bug you fix.
 
-See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for common problems and [CHANGELOG.md](CHANGELOG.md)
-for what changed. [docs/ISSUES.md](docs/ISSUES.md) maps every open GitHub issue and pull request to its fix,
-and [docs/COMPARISON.md](docs/COMPARISON.md) explains what was taken from the community forks.
+See the [troubleshooting guide](docs/TROUBLESHOOTING.md) for common problems and the [changelog](CHANGELOG.md) for release history.

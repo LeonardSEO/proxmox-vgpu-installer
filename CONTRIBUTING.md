@@ -1,6 +1,6 @@
 # Contributing to the Proxmox vGPU Installer
 
-This fork builds on [wvthoog’s installer](https://github.com/wvthoog/proxmox-vgpu-installer). Open pull requests against **LeonardSEO/proxmox-vgpu-installer → main**. Check the base repository before you submit, since GitHub may suggest the upstream project.
+Open pull requests against **LeonardSEO/proxmox-vgpu-installer → main**. Check the base repository before you submit, since GitHub may suggest the upstream project.
 
 ## What to include
 

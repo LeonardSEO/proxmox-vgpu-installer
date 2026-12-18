@@ -2,7 +2,7 @@
 
 ## Report a vulnerability privately
 
-[Open a private security advisory](https://github.com/LeonardSEO/proxmox-vgpu-installer/security/advisories/new) for this fork. You can also select **Security → Report a vulnerability** on GitHub. Keep sensitive details out of public pull requests and comments.
+[Open a private security advisory](https://github.com/LeonardSEO/proxmox-vgpu-installer/security/advisories/new) for this repository. You can also select **Security → Report a vulnerability** on GitHub. Keep sensitive details out of public pull requests and comments.
 
 Include the following information when available.
 

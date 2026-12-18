@@ -346,7 +346,7 @@ command -v openssl >/dev/null && command -v python3 >/dev/null && reset_env && (
     assert_contains "compose up" "$(cat "$MOCK_LOG")" "docker compose -f /tmp/dls/docker-compose.yml up -d"
 )
 
-# ------------------------------------------------------------- v2.1: merged from fork review
+# ------------------------------------------------------------- Driver catalog and SR-IOV
 A16='0000:41:00.0 3D controller [0302]: NVIDIA Corporation GA107GL [A2 / A16] [10de:25b6] (rev a1)\n'
 A16VF='0000:41:00.4 3D controller [0302]: NVIDIA Corporation GA107GL [A2 / A16] [10de:25b6] (rev a1)\n'
 

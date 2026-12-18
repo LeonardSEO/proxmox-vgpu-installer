@@ -2,8 +2,6 @@
 
 ## 2.2.0 - 2026-12
 
-Fixes for problems reported in the comments on the original blog post.
-
 ### Fixed
 - Mirror downloads, the browser-LXC fallback and merged-driver inputs are now verified against pinned
   SHA256 values before they are used as root. Mirror host drivers require a pinned hash (catalog or
@@ -21,7 +19,7 @@ Fixes for problems reported in the comments on the original blog post.
 
 ### Added
 - Complete Linux/Windows guest driver versions for all 45 releases in `data/drivers.tsv`; upstream
-  checking now validates guest columns and reports fork-only GPU IDs.
+  checking now validates guest columns.
 - Opt-in unofficial Alist mirror downloads (`--mirror`, `--guest-drivers`, `--lxc-fallback`) with
   HTML-challenge detection, checksum verification and an optional isolated browser-LXC fallback.
 - Experimental merged-driver builder (`--merged-driver`, `--merged-mode`, `--list-merged-drivers`)
@@ -41,8 +39,6 @@ Fixes for problems reported in the comments on the original blog post.
   transcoding/CUDA, mixed profile sizes, LXC, unsupported cards.
 
 ## 2.1.0 - 2026-12
-
-Reviewed the open pull requests (#1, #29, #32) and the anomixer fork; see [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ### Added
 - vGPU **21.0/21.1** (620.70.04) and the missing releases 16.5, 16.6, 17.2, 18.5, 18.6, 19.6, 19.7, 19.8,
@@ -101,9 +97,7 @@ A rewrite that keeps the original two-step flow.
 
 ### Fixed
 - OpenZFS 2.4 guard now covers `block_cloning_endian`, `dynamic_gang_header` and `physical_rewrite`.
-- `blacklist nova` added next to `nova_core`/`nova_drm`. `pve-nvidia-vgpu-helper setup` remains unused
-  because our idempotent setup already covers it; see `docs/COMPARISON.md`.
-All 25 open GitHub issues and the bugs listed in [docs/ISSUES.md](docs/ISSUES.md).
+- `blacklist nova` added next to `nova_core`/`nova_drm`.
 
 ## 1.1
 - Added driver versions 16.2, 16.4, 17.0

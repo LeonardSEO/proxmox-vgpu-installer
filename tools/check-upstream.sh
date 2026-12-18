@@ -4,7 +4,6 @@
 #   - NVIDIA "Linux with KVM" release notes: every vGPU release, host version and guest versions
 #   - Proxmox wiki: kernel series each release was tested with
 #   - polloloco/vgpu-proxmox: vgpu_unlock patches
-#   - anomixer gpu_info.db: GPU device IDs that are missing locally
 # Output lines starting with "::warning::" are shown as annotations on GitHub.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -102,32 +101,6 @@ if curl -fsSL --max-time 30 "https://gitlab.com/api/v4/projects/polloloco%2Fvgpu
             (( 10#${p%%.*} >= 535 )) || continue
             grep -q "|$p|" "$CATALOG" || echo "::warning::Patch $p.patch exists upstream but host driver $p is not in data/drivers.tsv"
         done
-fi
-
-# 4. GPU device IDs present in the anomixer fork database but missing locally.
-if curl -fsSL --max-time 30 -A "proxmox-vgpu-installer/check-upstream" \
-    "https://raw.githubusercontent.com/anomixer/proxmox-vgpu-installer/main/gpu_info.db" -o "$TMP/gpu_info.db" 2>/dev/null; then
-    while IFS= read -r missing_id; do
-        [[ -n "$missing_id" ]] && warn "GPU 10de:$missing_id from anomixer gpu_info.db is missing in data/gpu_info.psv"
-    done < <(python3 -I - "$TMP/gpu_info.db" "$ROOT/data/gpu_info.psv" <<'PY'
-import sqlite3
-import sys
-
-db, psv = sys.argv[1], sys.argv[2]
-local = set()
-with open(psv, encoding="utf-8") as fh:
-    for line in fh:
-        if line.startswith("#") or not line.strip():
-            continue
-        fields = line.rstrip("\n").split("|")
-        if len(fields) == 6:
-            local.add(fields[1].lower())
-con = sqlite3.connect("file:" + db + "?mode=ro", uri=True)
-for (device_id,) in con.execute("select deviceid from gpu_info"):
-    if device_id.lower() not in local:
-        print(device_id.lower())
-PY
-    )
 fi
 
 echo "check-upstream: done ($issues catalog differences from upstream)"

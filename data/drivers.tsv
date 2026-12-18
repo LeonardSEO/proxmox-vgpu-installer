@@ -23,9 +23,8 @@
 # automatically from https://gitlab.com/polloloco/vgpu-proxmox (<host_version>.patch).
 #
 # Guest versions and host versions for 19.x-21.x are checked against NVIDIA's "Linux with KVM"
-# release notes. NVIDIA's archived pages for 16.x-18.x currently answer 403; those guest versions
-# were taken from the driver package/file names listed in the vGPU package tree used by
-# anomixer's installer (alist.homelabproject.cc/p/foxipan/vGPU). Where a package name has two
+# release notes. Guest versions for 16.x-18.x come from package names in the community
+# mirror (alist.homelabproject.cc/p/foxipan/vGPU). Where a package name has two
 # versions (host-windows), the Linux guest driver has the host version.
 #
 # max_kernel sources (Dec 2026): the Proxmox-tested matrix on
