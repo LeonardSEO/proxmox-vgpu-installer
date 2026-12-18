@@ -170,6 +170,7 @@ run_merged_driver() {
             return 0
         }
     fi
+    state_set STEP 2
     if have nvidia-uninstall; then
         run "Removing previously installed NVIDIA driver" nvidia-uninstall -s || true
     fi
@@ -188,9 +189,8 @@ run_merged_driver() {
     state_set MERGED_MODE "$mode"
     state_set MERGED_OUTPUT "$produced"
     state_set DRIVER_BRANCH "$M_RELEASE"
+    activate_and_verify_driver
     state_set STEP "done"
-    enable_services || true
-    verify_installation
     catalog_get "$M_RELEASE" || true
     print_guest_driver_info
     log_info "Experimental merged driver installed. Reboot is recommended."

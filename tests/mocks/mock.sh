@@ -50,6 +50,7 @@ case "$name" in
         [[ "$1" == --print-architecture ]] && echo amd64 ;;
     dpkg-query) exit 0 ;;
     systemctl)
+        if [[ "$1" == is-active && "${MOCK_MANAGER_INACTIVE:-}" == true ]]; then exit 3; fi
         if [[ "$1" == list-unit-files ]]; then
             for u in ${MOCK_UNITS:-nvidia-vgpu-mgr.service}; do
                 [[ "$u" == "$2" ]] && echo "$u disabled enabled"
@@ -71,8 +72,10 @@ case "$name" in
     cargo)
         mkdir -p /opt/vgpu_unlock-rs/target/release
         : >/opt/vgpu_unlock-rs/target/release/libvgpu_unlock_rs.so ;;
-    nvidia-smi) echo "Driver Version: mock" ;;
-    mdevctl) [[ "$1" == types ]] && echo "  nvidia-259" ;;
+    nvidia-smi)
+        if [[ -n "${MOCK_SMI_ERROR:-}" ]]; then echo "$MOCK_SMI_ERROR" >&2; exit 1; fi
+        echo "Driver Version: mock" ;;
+    mdevctl) [[ "$1" == types ]] && echo "${MOCK_TYPES-  nvidia-259}" ;;
     curl)
         # Healthcheck responses (pinned CA HTTPS endpoint).
         if [[ "$*" == *"/-/health"* ]]; then

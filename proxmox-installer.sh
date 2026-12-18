@@ -181,8 +181,7 @@ save_selection_state() {
     state_set SELECTED_GPUS "$SELECTED_ADDRS"
     state_set NEEDS_SRIOV "$NEEDS_SRIOV"
     state_set NATIVE_OVERRIDES "$NATIVE_OVERRIDES"
-    [[ -n "${DRIVER_FILE:-}" ]] && state_set DRIVER_FILE "$DRIVER_FILE"
-    return 0
+    state_set DRIVER_FILE "$DRIVER_FILE"
 }
 
 load_selection_state() {
@@ -193,11 +192,14 @@ load_selection_state() {
     [[ "$NATIVE_OVERRIDES" == true ]] || { NATIVE_OVERRIDES="$(state_get NATIVE_OVERRIDES)"; NATIVE_OVERRIDES="${NATIVE_OVERRIDES:-false}"; }
     if [[ -z "$DRIVER_BRANCH$DRIVER_PATH$DRIVER_URL" ]]; then
         local saved_file
+        DRIVER_BRANCH="$(state_get DRIVER_BRANCH)"
         saved_file="$(state_get DRIVER_FILE)"
         if [[ -n "$saved_file" && -f "$saved_file" ]]; then
-            DRIVER_PATH="$saved_file"
-        else
-            DRIVER_BRANCH="$(state_get DRIVER_BRANCH)"
+            if catalog_get "$DRIVER_BRANCH" && [[ "$(host_version_from_filename "$saved_file")" != "$C_HOST" ]]; then
+                log_warn "Ignoring saved driver file that does not match vGPU $DRIVER_BRANCH."
+            else
+                DRIVER_PATH="$saved_file"
+            fi
         fi
     fi
     [[ -n "$FORCE_SUPPORT" && -z "$VGPU_SUPPORT" ]] && VGPU_SUPPORT="$FORCE_SUPPORT"
@@ -263,7 +265,7 @@ step1() {
     save_selection_state
     state_set STEP 2
 
-    if [[ "$mode" == upgrade && $kernel_rc -eq 0 && $sb_rc -eq 0 ]] && iommu_active; then
+    if [[ "$mode" == upgrade && "$VFIO_CHANGED" == false && $kernel_rc -eq 0 && $sb_rc -eq 0 ]] && iommu_active; then
         log_info "No reboot needed; continuing with the driver installation."
         step2
         return
@@ -314,11 +316,9 @@ step2() {
         fi
     fi
 
+    state_set STEP 2
     install_driver
-    enable_services || true
-    enable_sriov
-    verify_installation
-    report_sriov
+    activate_and_verify_driver
     state_set DRIVER_BRANCH "$DRIVER_BRANCH"
     state_set STEP "done"
 

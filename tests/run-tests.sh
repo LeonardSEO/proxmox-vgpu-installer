@@ -64,6 +64,12 @@ reset_env
     assert_eq "host version from custom filename" "$(host_version_from_filename NVIDIA-Linux-x86_64-535.230.02-vgpu-kvm-custom.run)" "535.230.02"
     host_version_from_filename foo.run >/dev/null && fail "rejects bad filename" || ok "rejects bad filename"
     assert_eq "filename from url (query, %20)" "$(filename_from_url 'https://h/a%20b/NVIDIA-Linux-x86_64-1.2.3-vgpu-kvm.run?token=x#frag')" "NVIDIA-Linux-x86_64-1.2.3-vgpu-kvm.run"
+    while IFS='|' read -r release host _; do
+        catalog_get "$release"
+        assert_eq "exact catalog lookup $release" "$C_BRANCH/$C_HOST" "$release/$host"
+    done < <(catalog_lines)
+    assert_eq "5070 Ti Laptop is not a native RTX PRO 5000" "$(gpu_lookup 2f18)" \
+        "10de|2f18|NVIDIA GeForce RTX 5070 Ti Laptop GPU|No||GB205M"
     catalog_get 19.4 && assert_eq "catalog 19.4 host" "$C_HOST" "580.126.08"
     assert_eq "catalog max kernel 16.14" "$(catalog_get 16.14; echo "$C_MAXK")" "7.0"
     assert_eq "branch for host" "$(catalog_branch_for_host 550.54.10)" "17.0"
@@ -235,6 +241,41 @@ assert_contains "native install" "$(cat "$MOCK_LOG")" "driver-install NVIDIA-Lin
 assert_not_contains "native not patched" "$(cat "$MOCK_LOG")" "should not patch"
 assert_not_contains "no -m for installers without it" "$(grep driver-install "$MOCK_LOG")" "-m=kernel"
 [[ ! -e /opt/vgpu_unlock-rs ]] && ok "no vgpu_unlock for native P4 (#5)" || fail "no vgpu_unlock for native P4 (#5)"
+
+# Retrying step 2 after success must invalidate done if verification fails.
+(
+    load_libs
+    file=/tmp/drv/NVIDIA-Linux-x86_64-535.309.01-vgpu-kvm.run
+    for failure in nvml missing-manager inactive-manager other-profiles; do
+        unset MOCK_SMI_ERROR MOCK_MANAGER_INACTIVE MOCK_UNITS MOCK_TYPES
+        case "$failure" in
+            nvml) export MOCK_SMI_ERROR="Failed to initialize NVML: Driver/library version mismatch" ;;
+            missing-manager) export MOCK_UNITS=nvidia-vgpud.service ;;
+            inactive-manager) export MOCK_MANAGER_INACTIVE=true ;;
+            other-profiles) export MOCK_TYPES="  other-123" ;;
+        esac
+        state_set STEP "done"
+        out="$(installer --step 2 --yes --file "$file")"; rc=$?
+        [[ $rc -ne 0 ]] && ok "$failure fails step 2" || fail "$failure fails step 2"
+        assert_eq "$failure leaves step 2 pending" "$(state_get STEP)" "2"
+        assert_not_contains "$failure no false success" "$out" "Installation finished"
+    done
+    assert_not_contains "no NVIDIA driver success without profiles" "$out" "NVIDIA driver loaded"
+)
+
+# A file from an earlier install must not override a new catalog selection.
+(
+    load_libs
+    old=/tmp/drv/NVIDIA-Linux-x86_64-535.309.01-vgpu-kvm.run
+    installer --step 1 --yes --file "$old" >/dev/null
+    assert_eq "explicit file saved" "$(state_get DRIVER_FILE)" "$old"
+    installer --step 1 --yes --driver 16.13 >/dev/null
+    assert_eq "catalog selection clears previous driver file" "$(state_get DRIVER_FILE)" ""
+    state_set DRIVER_FILE "$old"
+    out="$(installer --step 2 --yes --dry-run)"
+    assert_not_contains "resume ignores stale driver path" "$out" "Using driver file $old"
+    assert_contains "resume uses selected release" "$out" "535.288.01"
+)
 
 # Wrong generation driver file is refused (#25 / #31 P4 on 18.x)
 out="$(installer --step 2 --yes --file /tmp/drv/NVIDIA-Linux-x86_64-580.65.05-vgpu-kvm.run)"; rc=$?
@@ -447,6 +488,33 @@ assert_file_contains "audio function bound" /etc/udev/rules.d/90-vfio-pci.rules 
 assert_not_contains "bridge not bound" "$(cat /etc/udev/rules.d/90-vfio-pci.rules)" '0000:00:03.0'
 assert_not_contains "no address-only rules" "$(cat /etc/udev/rules.d/90-vfio-pci.rules)" 'DRIVERS=="*"'
 assert_not_contains "bridge note not in rules" "$(cat /etc/udev/rules.d/90-vfio-pci.rules)" 'Not binding'
+
+# Re-selecting all GPUs or reducing to one GPU clears only managed passthrough.
+(
+    load_libs
+    VFIO_RULES=/tmp/test-vfio.rules
+    cp /etc/udev/rules.d/90-vfio-pci.rules "$VFIO_RULES"
+    GPU_ADDR=(0000:01:00.0 0000:05:00.0)
+    SELECTED=(0 1)
+    DRY_RUN=true configure_passthrough >/dev/null
+    assert_file_contains "dry-run keeps bindings" "$VFIO_RULES" "0000:05:00.0"
+    configure_passthrough >/dev/null
+    [[ ! -e "$VFIO_RULES" ]] && ok "all GPUs selected clears rules" || fail "all GPUs selected clears rules"
+    cp /etc/udev/rules.d/90-vfio-pci.rules "$VFIO_RULES"
+    sed -i '/^# End proxmox-vgpu-installer$/d' "$VFIO_RULES"
+    echo '# manual entry' >>"$VFIO_RULES"
+    GPU_ADDR=(0000:05:00.0)
+    SELECTED=(0)
+    configure_passthrough >/dev/null
+    assert_eq "one GPU clears managed rules only" "$(cat "$VFIO_RULES")" "# manual entry"
+    echo "$VFIO_HEADER" >"$VFIO_RULES"
+    echo 'ACTION=="add", SUBSYSTEM=="pci", KERNELS=="0000:05:00.0", DRIVERS=="*", ATTR{driver_override}="vfio-pci"' >>"$VFIO_RULES"
+    configure_passthrough >/dev/null
+    [[ ! -e "$VFIO_RULES" ]] && ok "remove v2.1 address-only binding" || fail "remove v2.1 address-only binding"
+    echo 'manual rule' >"$VFIO_RULES"
+    configure_passthrough >/dev/null
+    assert_eq "unmanaged rule file unchanged" "$(cat "$VFIO_RULES")" "manual rule"
+)
 
 # Uninstall removes the rules, reloads udev, rebuilds initramfs and lists manual vfio-pci ids lines
 mkdir -p /tmp/modprobefake && echo 'options vfio-pci ids=10de:1c03,10de:10f1' >/tmp/modprobefake/vfio.conf

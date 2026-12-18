@@ -127,9 +127,8 @@ uninstall_all() {
     if [[ -d "$WORK_DIR" ]] && ask_yn "Remove downloaded drivers and patches in $WORK_DIR?" n; then
         run "Removing $WORK_DIR" rm -rf "$WORK_DIR"
     fi
-    if [[ -f "$VFIO_RULES" ]] && ask_yn "Remove the vfio-pci passthrough rules (needed if you removed or swapped a card)?" y; then
-        run "Removing passthrough rules" rm -f "$VFIO_RULES"
-        run "Reloading udev rules" udevadm control --reload-rules || true
+    if [[ -f "$VFIO_RULES" && "$(head -n1 "$VFIO_RULES")" == "$VFIO_HEADER" ]] && ask_yn "Remove the managed vfio-pci passthrough rules (needed if you removed or swapped a card)?" y; then
+        sync_passthrough_rules ""
         initramfs_needed=true
     fi
     report_manual_vfio_ids

@@ -231,6 +231,8 @@ max_supported_major() {
 
 IOMMU_GROUPS_DIR="${IOMMU_GROUPS_DIR:-/sys/kernel/iommu_groups}"
 VFIO_RULES=/etc/udev/rules.d/90-vfio-pci.rules
+VFIO_HEADER='# Managed by proxmox-vgpu-installer - non-vGPU GPUs bound to vfio-pci'
+VFIO_CHANGED=false
 
 iommu_group_of() {
     local link
@@ -257,15 +259,46 @@ passthrough_rule() {
         "$dev" "$vendor" "$device"
 }
 
+# Replace only the installer block. Older versions wrote no end marker.
+sync_passthrough_rules() {
+    local body="$1" old="" manual="" updated="" end='# End proxmox-vgpu-installer'
+    if [[ -f "$VFIO_RULES" ]]; then
+        old="$(cat "$VFIO_RULES")" || die "Cannot read $VFIO_RULES"
+        if [[ "${old%%$'\n'*}" != "$VFIO_HEADER" ]]; then
+            [[ -z "$body" ]] || die "Refusing to overwrite unmanaged $VFIO_RULES"
+            return 0
+        fi
+        manual="$(awk -v end="$end" '
+            NR == 1 { managed=1; next }
+            managed && $0 == end { managed=0; next }
+            managed && /^ACTION=="add", SUBSYSTEM=="pci", KERNELS=="[^"]+", DRIVERS=="\*", ATTR\{driver_override\}="vfio-pci"$/ { next }
+            managed && /^ACTION=="add", SUBSYSTEM=="pci", KERNELS=="[^"]+", ATTR\{vendor\}=="[^"]+", ATTR\{device\}=="[^"]+", ATTR\{driver_override\}="vfio-pci"$/ { next }
+            { managed=0; print }
+        ' "$VFIO_RULES")" || die "Cannot parse $VFIO_RULES"
+    fi
+    if [[ -n "$body" ]]; then
+        updated="$VFIO_HEADER"$'\n'"$body"$'\n'"$end"
+    fi
+    [[ -z "$manual" ]] || updated="${updated:+$updated$'\n'}$manual"
+    [[ "$old" != "$updated" ]] || return 0
+    if [[ -n "$updated" ]]; then
+        write_file "$VFIO_RULES" <<<"$updated" || die "Cannot update $VFIO_RULES"
+    else
+        run_or_die "Removing obsolete passthrough rules" rm -f "$VFIO_RULES"
+    fi
+    # shellcheck disable=SC2034  # step1 requires a reboot after binding changes
+    VFIO_CHANGED=true
+    run "Reloading udev rules" udevadm control --reload-rules || log_warn "Reloading udev rules failed."
+}
+
 # Bind every non-selected GPU (and the rest of its IOMMU group) to vfio-pci (#30).
 configure_passthrough() {
     local n="${#GPU_ADDR[@]}" i dev group selected_groups=() rules=() skipped=false
-    (( n > 1 )) || return 0
-    ((${#SELECTED[@]} < n)) || return 0
-    ask_yn "Bind the other NVIDIA GPU(s) to vfio-pci for PCI passthrough?" y || {
-        log_note "Leaving the other GPUs untouched."
+    (( n > 0 )) || return 0
+    if ((${#SELECTED[@]} == n)) || ! ask_yn "Bind the other NVIDIA GPU(s) to vfio-pci for PCI passthrough?" y; then
+        sync_passthrough_rules ""
         return 0
-    }
+    fi
     if ! iommu_active; then
         log_warn "IOMMU is not active yet; passthrough rules will be written but cannot be validated until after reboot."
     fi
@@ -293,14 +326,14 @@ configure_passthrough() {
             done
         fi
     done
-    ((${#rules[@]})) || return 0
+    ((${#rules[@]})) || { sync_passthrough_rules ""; return 0; }
     local body
     body="$(printf '%s\n' "${rules[@]}" | sort -u | while read -r dev; do passthrough_rule "$dev"; done)"
+    sync_passthrough_rules "$body"
     if [[ -z "$body" ]]; then
         log_warn "No device could be bound to vfio-pci."
         return 0
     fi
-    printf '# Managed by proxmox-vgpu-installer - non-vGPU GPUs bound to vfio-pci\n%s\n' "$body" | write_file "$VFIO_RULES"
     log_info "Passthrough configured for: $(grep -oE 'KERNELS=="[^"]+"' <<<"$body" | cut -d'"' -f2 | tr '\n' ' ')"
     [[ "$skipped" == true ]] && log_hint "Tip: move cards to other slots or enable ACS in the BIOS to split IOMMU groups."
     return 0

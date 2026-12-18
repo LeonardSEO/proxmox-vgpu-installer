@@ -25,7 +25,7 @@ catalog_major_branches() {
 # catalog_get <branch> - sets C_* ; returns 1 if unknown
 catalog_get() {
     local line
-    line="$(catalog_lines | awk -F'|' -v b="$1" '$1 == b { print; exit }')"
+    line="$(catalog_lines | awk -F'|' -v b="$1" '("v" $1) == ("v" b) { print; exit }')"
     [[ -n "$line" ]] || return 1
     C_SHA256=""
     IFS='|' read -r C_BRANCH C_HOST C_MAXK C_MD5 C_URL C_GUEST_LINUX C_GUEST_WIN C_NOTES C_SHA256 <<<"$line"
@@ -194,7 +194,12 @@ obtain_driver() {
     if [[ -n "$DRIVER_FILE" ]]; then
         host="$(host_version_from_filename "$DRIVER_FILE")" \
             || die "Unrecognised file name $(basename "$DRIVER_FILE"). Expected NVIDIA-Linux-x86_64-<version>-vgpu-kvm.run"
-        branch="$(catalog_branch_for_host "$host")"
+        # Multiple releases may share the same host binary.
+        if [[ -n "${DRIVER_BRANCH:-}" ]] && catalog_get "$DRIVER_BRANCH" && [[ "$C_HOST" == "$host" ]]; then
+            branch="$DRIVER_BRANCH"
+        else
+            branch="$(catalog_branch_for_host "$host")"
+        fi
         if [[ -n "$branch" ]]; then
             DRIVER_BRANCH="$branch"; catalog_get "$branch"
         else
@@ -347,42 +352,46 @@ install_driver() {
     state_set INSTALLED_HOST_VERSION "$C_HOST"
 }
 
-# Enable whichever vGPU services this driver ships (#5, #27: nvidia-vgpud is gone since 17.x)
+# nvidia-vgpud is optional on newer releases. The manager is required.
 enable_services() {
-    local unit found=false
-    run "Reloading systemd" systemctl daemon-reload || true
+    local unit
+    run_or_die "Reloading systemd" systemctl daemon-reload
     for unit in nvidia-vgpud.service nvidia-vgpu-mgr.service; do
-        if [[ "$DRY_RUN" == true ]] || systemctl list-unit-files "$unit" 2>/dev/null | grep_q -- "^$unit"; then
-            found=true
-            run "Enabling $unit" systemctl enable --now "$unit" || log_warn "$unit failed to start; see: journalctl -u $unit"
+        if [[ "$DRY_RUN" != true ]] && ! systemctl list-unit-files "$unit" 2>/dev/null | grep_q -F "$unit "; then
+            [[ "$unit" == nvidia-vgpud.service ]] && continue
+            die "Missing $unit. Check /var/log/nvidia-installer.log and the NVIDIA host driver."
         fi
+        run_or_die "Enabling $unit" systemctl enable --now "$unit"
     done
-    if [[ "$found" != true ]]; then
-        log_error "No NVIDIA vGPU services were installed. The driver installation most likely failed."
-        log_hint "Check /var/log/nvidia-installer.log and make sure you used a *-vgpu-kvm.run (host) driver."
-        return 1
-    fi
 }
 
 verify_installation() {
-    local out
+    local out profiles count
     [[ "$DRY_RUN" == true ]] && return 0
-    out="$(nvidia-smi vgpu 2>&1)" || true
-    if [[ "$out" == *"couldn't communicate with the NVIDIA driver"* ]]; then
-        log_warn "nvidia-smi cannot talk to the driver yet. A reboot is usually needed."
-    elif [[ "$out" == *"No supported devices in vGPU mode"* ]]; then
-        log_warn "The driver loaded but reports no vGPU capable device."
-        [[ "$VGPU_SUPPORT" == Yes ]] && log_hint "Check: journalctl -u nvidia-vgpu-mgr  (is the vgpu_unlock library loaded?)"
-    else
-        log_info "NVIDIA driver loaded"
+    systemctl is-active --quiet nvidia-vgpu-mgr.service || die "NVIDIA vGPU manager is inactive. Check journalctl -u nvidia-vgpu-mgr."
+    if ! out="$(nvidia-smi vgpu 2>&1)"; then
+        die "nvidia-smi vgpu failed: $out. A reboot may be required. Run $0 --diagnose before retrying."
     fi
-    if have mdevctl; then
-        if [[ -n "$(mdevctl types 2>/dev/null)" ]]; then
-            log_info "mdev types available ($(mdevctl types 2>/dev/null | grep -c 'nvidia-') profiles)"
-        else
-            log_warn "mdevctl types is empty. Reboot first; if it stays empty run: $0 --diagnose"
+    if [[ "$out" == *"couldn't communicate with the NVIDIA driver"* ]]; then
+        die "NVIDIA driver unavailable. Reboot and run $0 --diagnose."
+    fi
+    if [[ "$out" == *"No supported devices in vGPU mode"* ]]; then
+        # Community support runs inside the services, outside the nvidia-smi process.
+        if [[ "$VGPU_SUPPORT" != Yes ]] || ! nvidia-smi >/dev/null; then
+            die "No supported device in vGPU mode."
         fi
     fi
+    profiles="$(mdevctl types)" || die "Cannot query vGPU profiles with mdevctl types."
+    count="$(grep -Ec '^[[:space:]]*nvidia-[0-9]+([[:space:]]|$)' <<<"$profiles")"
+    (( count > 0 )) || die "No NVIDIA vGPU profiles available. Reboot and run $0 --diagnose."
+    log_info "NVIDIA driver loaded ($count profiles)"
+}
+
+activate_and_verify_driver() {
+    enable_services
+    enable_sriov
+    verify_installation
+    report_sriov
 }
 
 print_guest_driver_info() {
