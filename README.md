@@ -204,6 +204,11 @@ Local files take precedence over the bundled data. Both formats use a pipe (`|`)
 | [`data/merged.tsv`](data/merged.tsv) | Experimental merged-driver patcher branches, pinned commits, input files and per-file SHA256 columns |
 | `data/drivers.local.tsv`, `data/gpu_info.local.psv`, `data/merged.local.tsv` | your own additions/overrides (not tracked, take precedence) |
 
+- **GPU audit**: The [NVIDIA GPU catalog audit](https://github.com/LeonardSEO/proxmox-vgpu-installer/actions/workflows/gpu-audit.yml) runs on Mondays
+  at 06:27 UTC, on relevant changes to main and on manual dispatch. Open a run summary to review
+  missing Linux PCI IDs, model name differences and vGPU release limits. A successful run means the
+  comparison completed. Review subsystem IDs and KVM support before changing the catalog.
+  Run locally with `python3 tools/gpu_audit.py` (Python 3.9+).
 - **Check for updates**: `tools/check-upstream.sh` compares the catalog with NVIDIA's release notes, the
   Proxmox-tested kernel matrix and the vgpu_unlock patches, and lists what is missing or wrong.
 - **New NVIDIA release**: add one line to `drivers.tsv`. Host files with an unknown version still work

@@ -1,0 +1,30 @@
+name: NVIDIA GPU catalog audit
+
+on:
+  schedule:
+    - cron: '27 6 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/gpu-audit.yml
+      - tools/gpu_audit.py
+      - tools/release_notes_table.py
+      - tests/test_gpu_audit.py
+      - data/gpu_info.psv
+      - data/drivers.tsv
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test catalog comparisons
+        run: PYTHONPATH=tools python3 -m unittest discover -s tests -p test_gpu_audit.py
+      - name: Compare catalogs with NVIDIA
+        run: python3 tools/gpu_audit.py >> "$GITHUB_STEP_SUMMARY"
