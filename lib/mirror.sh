@@ -18,11 +18,33 @@ mirror_resolve_guest() {
     python3 -I "$SCRIPT_DIR/tools/mirror_resolve.py" guest "$1" "$2" "$3" "$4" 2>/dev/null
 }
 
-# mirror_download_asset <url> <destination> [kind]
+# verify_sha256_file <file> <expected-sha256>
+# An empty or malformed hash is always a failure (fail closed).
+verify_sha256_file() {
+    local file="$1" expected="${2,,}" actual
+    if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        log_error "Missing or invalid SHA256 for $(basename "$file") (need exactly 64 hex characters)."
+        return 1
+    fi
+    actual="$(sha256sum "$file" | awk '{print $1}')"
+    if [[ "$actual" != "$expected" ]]; then
+        log_error "SHA256 mismatch for $file (expected $expected, got $actual)"
+        return 1
+    fi
+    return 0
+}
+
+# mirror_download_asset <url> <destination> [kind] [expected-sha256]
+# A kind=run asset must have a pinned SHA256 and is never accepted without a match. A zip is
+# checked after extraction by its caller (the pinned hash is for the extracted *-vgpu-kvm.run).
 mirror_download_asset() {
-    local url="$1" dest="$2" kind="${3:-asset}" part base
+    local url="$1" dest="$2" kind="${3:-asset}" expected_sha="${4:-}" part base
     base="$(basename "$dest")"
     part="$dest.part"
+    if [[ "$kind" == run && -z "$expected_sha" ]]; then
+        log_error "Refusing to download or use $base as root without a pinned SHA256 (use --sha256 or add the catalog column)."
+        return 1
+    fi
     if [[ "$DRY_RUN" == true ]]; then
         log_note "[dry-run] would download $base from the unofficial mirror: $url"
         return 0
@@ -44,13 +66,16 @@ mirror_download_asset() {
     if LC_ALL=C head -c 8192 "$part" | grep -aEiq '<!doctype[[:space:]]+html|<html([[:space:]>])|CrowdSec'; then
         rm -f "$part"
         log_error "The mirror returned an HTML page/challenge instead of $base."
-        if declare -F lxc_browser_fallback >/dev/null 2>&1 && lxc_browser_fallback "$url" "$dest" "$base"; then
+        if declare -F lxc_browser_fallback >/dev/null 2>&1 && lxc_browser_fallback "$url" "$dest" "$base" "$expected_sha"; then
             return 0
         fi
         log_hint "Retry later, download manually from the NVIDIA Licensing Portal, or use --file/--url."
         return 1
     fi
     mv -f "$part" "$dest"
+    if [[ -n "$expected_sha" ]]; then
+        verify_sha256_file "$dest" "$expected_sha" || { rm -f "$dest"; return 1; }
+    fi
     return 0
 }
 

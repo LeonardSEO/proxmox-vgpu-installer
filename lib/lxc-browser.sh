@@ -77,7 +77,7 @@ _lxc_browser_create() {
         return 1
     }
     log_info "Browser LXC $ctid is ready. VNC password is in $STATE_DIR/lxc-browser-vnc.pass"
-    log_hint "Manual challenge? Open noVNC at http://<LXC-IP>:6080/vnc.html (see: pct exec $ctid -- ip -4 addr show eth0)."
+    log_hint "noVNC listens only on 127.0.0.1:6080 inside LXC $ctid (not on the network); use an SSH tunnel or the container console for manual challenges."
 }
 
 _lxc_browser_ensure() {
@@ -107,8 +107,9 @@ _lxc_browser_ensure() {
 }
 
 # Download one URL through the browser LXC and copy it back to host path dest.
+# For executable/root-consumed files the caller must pass the expected SHA256 (4th argument).
 lxc_browser_download() {
-    local url="$1" dest="$2" display_name="${3:-download}" ctid response filename encoded qname attempt info status part
+    local url="$1" dest="$2" display_name="${3:-download}" expected_sha="${4:-}" ctid response filename encoded qname attempt info status part
     if [[ "${DRY_RUN:-false}" == true ]]; then
         log_note "[dry-run] would use an isolated browser LXC to download $display_name"
         return 0
@@ -145,6 +146,14 @@ lxc_browser_download() {
                 log_error "Browser fallback downloaded an empty or HTML challenge file instead of $display_name."
                 return 1
             fi
+            if [[ -n "$expected_sha" ]]; then
+                if ! verify_sha256_file "$part" "$expected_sha"; then
+                    rm -f "$part"
+                    pct exec "$ctid" -- rm -f -- "/home/user/Downloads/$filename" >/dev/null 2>&1 || true
+                    log_error "Browser fallback file does not match the pinned SHA256; refusing to use it."
+                    return 1
+                fi
+            fi
             mv -f "$part" "$dest"
             pct exec "$ctid" -- rm -f -- "/home/user/Downloads/$filename" >/dev/null 2>&1 || true
             log_info "Browser fallback saved $display_name to $dest"
@@ -160,11 +169,11 @@ lxc_browser_download() {
 
 # Called by mirror_download_asset after an HTML challenge. Prompts unless --lxc-fallback was given.
 lxc_browser_fallback() {
-    local url="$1" dest="$2" name="${3:-download}"
+    local url="$1" dest="$2" name="${3:-download}" expected_sha="${4:-}"
     if [[ "${LXC_FALLBACK_MODE:-false}" != true ]]; then
         [[ "${ASSUME_YES:-false}" != true ]] || return 1
         ask_yn "Direct download returned a challenge page. Try the isolated browser-LXC fallback?" n || return 1
     fi
     log_warn "Starting the experimental browser-LXC fallback for $name."
-    lxc_browser_download "$url" "$dest" "$name"
+    lxc_browser_download "$url" "$dest" "$name" "$expected_sha"
 }

@@ -5,7 +5,7 @@ import { matches, newestFirst, releases, rows } from '../checker/catalog.mjs'
 
 const load = name => readFileSync(new URL('../data/' + name, import.meta.url), 'utf8')
 const gpus = rows(load('gpu_info.psv'), 6)
-const drivers = rows(load('drivers.tsv'), 8)
+const drivers = rows(load('drivers.tsv'), 9)
 
 test('match exact PCI IDs and preserve ambiguous model names', () => {
   for (const gpu of gpus) assert.ok(matches(gpu, '[' + gpu[0] + ':' + gpu[1] + ']'))

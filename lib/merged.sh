@@ -3,15 +3,23 @@
 # opt-in and never replaces the normal vgpu-proxmox + vgpu_unlock-rs flow by default.
 
 MERGED_CATALOG="${MERGED_CATALOG:-$SCRIPT_DIR/data/merged.tsv}"
+MERGED_LOCAL_CATALOG="${MERGED_LOCAL_CATALOG:-$SCRIPT_DIR/data/merged.local.tsv}"
 MERGED_DIR="${MERGED_DIR:-$WORK_DIR/merged}"
 MERGED_RELEASE=""
 MERGED_MODE="vgpu-kvm"
 MERGED_INSTALL=false
-M_RELEASE="" M_REPO="" M_BRANCH="" M_COMMIT="" M_VGPU="" M_GNRL="" M_GRID="" M_MODES="" M_LABEL=""
+M_RELEASE="" M_REPO="" M_BRANCH="" M_COMMIT="" M_VGPU="" M_VGPU_SHA256="" M_GNRL="" M_GNRL_SHA256="" M_GRID="" M_GRID_SHA256="" M_MODES="" M_LABEL=""
+
+merged_lines() {
+    local f
+    for f in "$MERGED_LOCAL_CATALOG" "$MERGED_CATALOG"; do
+        [[ -f "$f" ]] && grep -vE '^[[:space:]]*(#|$)' "$f"
+    done | awk -F'|' '!seen[$1]++'
+}
 
 merged_list() {
     printf '%-7s %-16s %-10s %s\n' RELEASE PATCHER_BRANCH MODES LABEL
-    grep -vE '^[[:space:]]*(#|$)' "$MERGED_CATALOG" | while IFS='|' read -r r _ b _ _ _ _ modes label; do
+    merged_lines | while IFS='|' read -r r _ b _ _ _ _ _ _ _ modes label; do
         printf '%-7s %-16s %-10s %s\n' "$r" "$b" "$modes" "$label"
     done
 }
@@ -19,9 +27,25 @@ merged_list() {
 # merged_lookup <vgpu-release> - fills M_* ; returns 1 when unknown
 merged_lookup() {
     local line
-    line="$(grep -vE '^[[:space:]]*(#|$)' "$MERGED_CATALOG" | awk -F'|' -v r="$1" '$1 == r { print; exit }')"
+    line="$(merged_lines | awk -F'|' -v r="$1" '$1 == r { print; exit }')"
     [[ -n "$line" ]] || return 1
-    IFS='|' read -r M_RELEASE M_REPO M_BRANCH M_COMMIT M_VGPU M_GNRL M_GRID M_MODES M_LABEL <<<"$line"
+    IFS='|' read -r M_RELEASE M_REPO M_BRANCH M_COMMIT M_VGPU M_VGPU_SHA256 M_GNRL M_GNRL_SHA256 M_GRID M_GRID_SHA256 M_MODES M_LABEL <<<"$line"
+}
+
+# _merged_verify_input <label> <file> <expected-sha256>
+_merged_verify_input() {
+    local label="$1" file="$2" expected="${3:-}"
+    if [[ ! "${expected,,}" =~ ^[0-9a-f]{64}$ ]]; then
+        log_error "Missing or invalid SHA256 for $label input $(basename "$file") in $MERGED_CATALOG."
+        log_hint "Add the file's 64-hex SHA256 in the matching column of data/merged.tsv, or override the release in data/merged.local.tsv."
+        return 1
+    fi
+    if ! verify_sha256_file "$file" "$expected"; then
+        log_error "Refusing unverified $label input $(basename "$file")."
+        return 1
+    fi
+    log_info "SHA256 verified for $(basename "$file") ($label input)"
+    return 0
 }
 
 _merged_stage_local() {
@@ -63,7 +87,7 @@ _merged_stage_inputs() {
             spec="$(mirror_resolve_host "$M_RELEASE" "$expected_host" || true)"
             IFS='|' read -r url kind name <<<"$spec"
             if [[ -n "$url" && "$kind" == run ]]; then
-                mirror_download_asset "$url" "$dest/$M_VGPU" run || return 1
+                mirror_download_asset "$url" "$dest/$M_VGPU" run "$M_VGPU_SHA256" || return 1
             elif [[ -n "$url" && "$kind" == zip ]]; then
                 local tmpzip="$dest/${name:-merged-input.zip}"
                 mirror_download_asset "$url" "$tmpzip" zip || return 1
@@ -75,12 +99,17 @@ _merged_stage_inputs() {
         fi
     }
     [[ -f "$dest/$M_VGPU" ]] || { log_error "Missing VGPU input: $M_VGPU"; log_hint "Pass it with --file, place it in $WORK_DIR or use --mirror."; return 1; }
+    _merged_verify_input VGPU "$dest/$M_VGPU" "$M_VGPU_SHA256" || return 1
     if [[ "$MERGED_MODE" == general-merge ]]; then
         _merged_stage_local "$M_GNRL" "$dest" || {
             log_error "Missing GNRL input: $M_GNRL for general-merge."
             log_hint "Download the matching NVIDIA .run file and pass --file /path/to/$M_GNRL (and/or $M_GRID)."
             return 1
         }
+        _merged_verify_input GNRL "$dest/$M_GNRL" "$M_GNRL_SHA256" || return 1
+    fi
+    if [[ -f "$dest/$M_GRID" ]]; then
+        _merged_verify_input GRID "$dest/$M_GRID" "$M_GRID_SHA256" || return 1
     fi
     return 0
 }

@@ -1,7 +1,7 @@
 # NVIDIA vGPU host driver catalog.
 #
 # One line per vGPU software release, newest first. Columns are separated by '|':
-#   branch | host_version | max_kernel | md5 | url | guest_linux | guest_windows | notes
+#   branch | host_version | max_kernel | md5 | url | guest_linux | guest_windows | notes | sha256
 #
 #   branch         vGPU software release (e.g. 19.4). The major number is matched against the
 #                  "driver" column of gpu_info.psv to decide which GPUs a release supports.
@@ -14,6 +14,9 @@
 #   guest_linux    matching guest driver version (Linux .run) - informational
 #   guest_windows  matching guest driver version (Windows) - informational
 #   notes          free text shown in the selection menu
+#   sha256         optional pinned SHA256 of the host .run that will be executed. Required for
+#                  --mirror downloads (either here, in drivers.local.tsv, or passed with --sha256).
+#                  For a zip this is the hash of the extracted *-vgpu-kvm.run, not of the zip itself.
 #
 # Add new releases here (or in drivers.local.tsv, which is not tracked and takes precedence).
 # No code change is needed to support a new release. vgpu_unlock patches are discovered
@@ -30,48 +33,48 @@
 #   otherwise the nearest tested release of the same branch or community reports. Please send corrections.
 # Host versions: NVIDIA's "Linux with KVM" release notes. Releases that only updated the guest
 # driver share the host version of the previous release (e.g. 21.0/21.1).
-21.1|620.70.04|7.3|||620.73.04|621.40|PVE-tested: kernel 7.0/7.3
-21.0|620.70.04|7.3|||620.70.06|621.14|same host driver as 21.1
-20.4|595.112.08|7.3|||595.112.13|597.30|PVE-tested: kernel 7.0/7.3
-20.3|595.112.08|7.3|||595.112.07|597.30|same host driver as 20.4
-20.2|595.91.04|7.0|||595.91.07|596.86|PVE-tested: kernel 7.0
-20.1|595.71.03|7.0|||595.71.05|596.36|PVE-tested: kernel 7.0
-20.0|595.58.02|7.0|||595.58.03|595.97|PVE-tested: kernel 6.17/7.0
-19.8|580.196.09|7.3|||580.196.11|582.99|PVE-tested: kernel 7.0/7.3; last release for V100, Quadro RTX 6000/8000, M10
-19.7|580.196.09|7.3|||580.196.07|582.99|same host driver as 19.8
-19.6|580.178.05|7.0|||580.178.04|582.78|
-19.5|580.159.01|7.0|||580.159.03|582.53|PVE-tested: kernel 7.0
-19.4|580.126.08|6.17|||580.126.09|582.16|PVE-tested: kernel 6.17
-19.3|580.105.06|6.14|||580.105.08|581.80|PVE-tested: kernel 6.14
-19.2|580.95.02|6.14|||580.95.05|581.42|PVE-tested: kernel 6.14
-19.1|580.82.02|6.14|||580.82.07|581.15|PVE-tested: kernel 6.14
-19.0|580.65.05|6.14|||580.65.06|580.88|PVE-tested: kernel 6.14
-18.6|570.211.01|6.14|||570.211.01|573.96|
-18.5|570.195.02|6.14|||570.195.03|573.76|
-18.4|570.172.07|6.14|||570.172.08|573.48|PVE-tested: kernel 6.14
-18.3|570.158.02|6.14|||570.158.01|573.39|PVE-tested: kernel 6.8/6.11/6.14
-18.2|570.148.06|6.14|||570.148.08|573.07|
-18.1|570.133.10|6.14|||570.133.20|572.83|
-18.0|570.124.03|6.14|||570.124.06|572.60|
-17.6|550.163.02|6.14|||550.163.01|553.74|
-17.5|550.144.02|6.11|||550.144.03|553.62|
-17.4|550.127.06|6.11|||550.127.05|553.24|
-17.3|550.90.05|6.8|||550.90.07|552.74|
-17.2|550.90.05|6.8|||550.90.07|552.55|same host driver as 17.3
-17.1|550.54.16|6.5|||550.54.15|551.78|
-17.0|550.54.10|6.5|5f5e312cbd5bb64946e2a1328a98c08d|https://mega.nz/file/JjtyXRiC#cTIIvOIxu8vf-RdhaJMGZAwSgYmqcVEKNNnRRJTwDFI|550.54.14|551.61|
-16.14|535.309.01|7.0|||535.309.01|539.72|Pascal/Maxwell: newest usable release
-16.13|535.288.01|6.14|||535.288.01|539.64|
-16.12|535.274.03|6.14|||535.274.02|539.56|
-16.11|535.261.04|6.14|||535.261.03|539.41|
-16.10|535.247.02|6.14|||535.247.01|539.28|
-16.9|535.230.02|6.14|||535.230.02|539.19|
-16.8|535.216.01|6.8|||535.216.01|538.95|
-16.7|535.183.04|6.8|||535.183.06|538.78|
-16.6|535.183.04|6.8|||535.183.01|538.67|same host driver as 16.7
-16.5|535.161.05|6.5|bad6e09aeb58942750479f091bb9c4b6|https://mega.nz/file/RvsyyBaB#7fe_caaJkBHYC6rgFKtiZdZKkAvp7GNjCSa8ufzkG20|535.161.08|538.46|
-16.4|535.161.05|6.5|bad6e09aeb58942750479f091bb9c4b6|https://mega.nz/file/RvsyyBaB#7fe_caaJkBHYC6rgFKtiZdZKkAvp7GNjCSa8ufzkG20|535.161.07|538.33|same host driver as 16.5
-16.3|535.154.02|6.5|||535.154.05|538.15|
-16.2|535.129.03|6.5|0048208a62bacd2a7dd12fa736aa5cbb|https://mega.nz/file/EyEXTbbY#J9FUQL1Mo4ZpNyDijStEH4bWn3AKwnSAgJEZcxUnOiQ|535.129.03|537.70|
-16.1|535.104.06|6.5|1020ad5b89fa0570c27786128385ca48|https://mega.nz/file/wy1WVCaZ#Yq2Pz_UOfydHy8nC_X_nloR4NIFC1iZFHqJN0EiAicU|535.104.05|537.13|
-16.0|535.54.06|6.5|b892f75f8522264bc176f5a555acb176|https://mega.nz/file/xrNCCAaT#UuUjqRap6urvX4KA1m8-wMTCW5ZwuWKUj6zAB4-NPSo|535.54.03|536.25|
+21.1|620.70.04|7.3|||620.73.04|621.40|PVE-tested: kernel 7.0/7.3|
+21.0|620.70.04|7.3|||620.70.06|621.14|same host driver as 21.1|
+20.4|595.112.08|7.3|||595.112.13|597.30|PVE-tested: kernel 7.0/7.3|
+20.3|595.112.08|7.3|||595.112.07|597.30|same host driver as 20.4|
+20.2|595.91.04|7.0|||595.91.07|596.86|PVE-tested: kernel 7.0|
+20.1|595.71.03|7.0|||595.71.05|596.36|PVE-tested: kernel 7.0|
+20.0|595.58.02|7.0|||595.58.03|595.97|PVE-tested: kernel 6.17/7.0|
+19.8|580.196.09|7.3|||580.196.11|582.99|PVE-tested: kernel 7.0/7.3; last release for V100, Quadro RTX 6000/8000, M10|
+19.7|580.196.09|7.3|||580.196.07|582.99|same host driver as 19.8|
+19.6|580.178.05|7.0|||580.178.04|582.78||c084ebcb98b2d166309da3b59c64ab0db5df0418eb602e4b51c65939276e526d
+19.5|580.159.01|7.0|||580.159.03|582.53|PVE-tested: kernel 7.0|8fb252d5eafbb5740c9f623c881334119c532c1960834712956eb5e304e7ec41
+19.4|580.126.08|6.17|||580.126.09|582.16|PVE-tested: kernel 6.17|1da857d24a188e0313788473bccf474f8f05e1c12de9eb11202a361791fd757d
+19.3|580.105.06|6.14|||580.105.08|581.80|PVE-tested: kernel 6.14|
+19.2|580.95.02|6.14|||580.95.05|581.42|PVE-tested: kernel 6.14|
+19.1|580.82.02|6.14|||580.82.07|581.15|PVE-tested: kernel 6.14|
+19.0|580.65.05|6.14|||580.65.06|580.88|PVE-tested: kernel 6.14|
+18.6|570.211.01|6.14|||570.211.01|573.96||
+18.5|570.195.02|6.14|||570.195.03|573.76||
+18.4|570.172.07|6.14|||570.172.08|573.48|PVE-tested: kernel 6.14|
+18.3|570.158.02|6.14|||570.158.01|573.39|PVE-tested: kernel 6.8/6.11/6.14|
+18.2|570.148.06|6.14|||570.148.08|573.07||
+18.1|570.133.10|6.14|||570.133.20|572.83||
+18.0|570.124.03|6.14|||570.124.06|572.60||f680745e9e496315ab61ebfebbad71a826745a229a10b7fc198dacb447349ce6
+17.6|550.163.02|6.14|||550.163.01|553.74||
+17.5|550.144.02|6.11|||550.144.03|553.62||
+17.4|550.127.06|6.11|||550.127.05|553.24||
+17.3|550.90.05|6.8|||550.90.07|552.74||
+17.2|550.90.05|6.8|||550.90.07|552.55|same host driver as 17.3|
+17.1|550.54.16|6.5|||550.54.15|551.78||
+17.0|550.54.10|6.5|5f5e312cbd5bb64946e2a1328a98c08d|https://mega.nz/file/JjtyXRiC#cTIIvOIxu8vf-RdhaJMGZAwSgYmqcVEKNNnRRJTwDFI|550.54.14|551.61||
+16.14|535.309.01|7.0|||535.309.01|539.72|Pascal/Maxwell: newest usable release|
+16.13|535.288.01|6.14|||535.288.01|539.64||
+16.12|535.274.03|6.14|||535.274.02|539.56||
+16.11|535.261.04|6.14|||535.261.03|539.41||
+16.10|535.247.02|6.14|||535.247.01|539.28||
+16.9|535.230.02|6.14|||535.230.02|539.19||
+16.8|535.216.01|6.8|||535.216.01|538.95||
+16.7|535.183.04|6.8|||535.183.06|538.78||
+16.6|535.183.04|6.8|||535.183.01|538.67|same host driver as 16.7|
+16.5|535.161.05|6.5|bad6e09aeb58942750479f091bb9c4b6|https://mega.nz/file/RvsyyBaB#7fe_caaJkBHYC6rgFKtiZdZKkAvp7GNjCSa8ufzkG20|535.161.08|538.46||
+16.4|535.161.05|6.5|bad6e09aeb58942750479f091bb9c4b6|https://mega.nz/file/RvsyyBaB#7fe_caaJkBHYC6rgFKtiZdZKkAvp7GNjCSa8ufzkG20|535.161.07|538.33|same host driver as 16.5|
+16.3|535.154.02|6.5|||535.154.05|538.15||
+16.2|535.129.03|6.5|0048208a62bacd2a7dd12fa736aa5cbb|https://mega.nz/file/EyEXTbbY#J9FUQL1Mo4ZpNyDijStEH4bWn3AKwnSAgJEZcxUnOiQ|535.129.03|537.70||
+16.1|535.104.06|6.5|1020ad5b89fa0570c27786128385ca48|https://mega.nz/file/wy1WVCaZ#Yq2Pz_UOfydHy8nC_X_nloR4NIFC1iZFHqJN0EiAicU|535.104.05|537.13||
+16.0|535.54.06|6.5|b892f75f8522264bc176f5a555acb176|https://mega.nz/file/xrNCCAaT#UuUjqRap6urvX4KA1m8-wMTCW5ZwuWKUj6zAB4-NPSo|535.54.03|536.25||

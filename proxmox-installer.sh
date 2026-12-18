@@ -169,7 +169,7 @@ EOF
 
 list_drivers() {
     printf '%-7s %-12s %-9s %-10s %s\n' RELEASE HOST MAXKERNEL DOWNLOAD NOTES
-    catalog_lines | while IFS='|' read -r b h k m u gl gw n; do
+    catalog_lines | while IFS='|' read -r b h k m u gl gw n s; do
         printf '%-7s %-12s %-9s %-10s %s\n' "$b" "$h" "${k:-?}" "$([[ -n $u ]] && echo yes || echo portal)" "$n"
     done
 }

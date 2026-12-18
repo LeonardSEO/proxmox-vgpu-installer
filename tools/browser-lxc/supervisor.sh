@@ -11,5 +11,5 @@ sleep 1
 if command -v fluxbox >/dev/null 2>&1; then fluxbox >"$LOG_DIR/fluxbox.log" 2>&1 & fi
 x11vnc -display "$DISPLAY" -rfbport 5901 -localhost -forever -shared -passwd "$VNC_PASSWORD" \
     >"$LOG_DIR/x11vnc.log" 2>&1 &
-websockify --web /usr/share/novnc 6080 127.0.0.1:5901 >"$LOG_DIR/novnc.log" 2>&1 &
+websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 >"$LOG_DIR/novnc.log" 2>&1 &
 exec /opt/browser-api/bin/uvicorn main:app --app-dir /usr/local/lib/vgpu-browser --host 127.0.0.1 --port 6081

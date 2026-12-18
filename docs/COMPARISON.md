@@ -54,9 +54,9 @@ Checked against NVIDIA's "Linux with KVM" release notes and the Proxmox wiki:
 
 | Fork feature | Decision in 2.2.0 |
 |---|---|
-| Unofficial Alist mirror downloads | **Now included as opt-in** (`--mirror`, `--guest-drivers`). The NVIDIA Licensing Portal stays the default because the mirror is a third-party host; files are verified with catalog MD5 or `--sha256` where available and HTML/CrowdSec challenges are rejected. |
-| Browser-in-LXC downloader | **Now included as opt-in fallback** (`--lxc-fallback` or interactive yes). Hardened: random passwords, unprivileged container, loopback API, no unauthenticated VNC, URL allowlist and validated `pct pull`, instead of the fork's `123456`/privileged/no-sandbox defaults. Experimental, not validated on real hardware. |
-| "Merged driver" builder (vGPU-Unlock-Patcher) | **Now included as opt-in experiment** (`--merged-driver`, data catalog in `data/merged.tsv`). Pins patcher commits, verifies inputs, keeps the normal flow default and replaces only step 2 when explicitly installed. |
+| Unofficial Alist mirror downloads | **Now included as opt-in** (`--mirror`, `--guest-drivers`). The NVIDIA Licensing Portal stays the default because the mirror is a third-party host. Mirror host drivers are fail-closed: a pinned SHA256 in the catalog or `--sha256` is required, zips are checked after extracting the `.run`, and HTML/CrowdSec challenges are rejected. |
+| Browser-in-LXC downloader | **Now included as opt-in fallback** (`--lxc-fallback` or interactive yes). Hardened: random passwords, unprivileged container, loopback-only API and noVNC (`127.0.0.1:6080`), URL allowlist, SHA256 verification of pulled files and validated `pct pull`, instead of the fork's `123456`/privileged/network-exposed defaults. Experimental, not validated on real hardware. |
+| "Merged driver" builder (vGPU-Unlock-Patcher) | **Now included as opt-in experiment** (`--merged-driver`, data catalog in `data/merged.tsv`). Pins patcher commits and per-file SHA256 values for every input; missing/mismatching hashes stop the build. Keeps the normal flow default and replaces only step 2 when explicitly installed. |
 | `old/` folder with every previous script version | Still omitted; history belongs in git. |
 | `pve-nvidia-vgpu-helper setup` | Inspected package 0.3.1: its setup duplicates package/header checks, writes a different blacklist file and runs an interactive prompt. We keep our idempotent setup and add `blacklist nova`. |
 

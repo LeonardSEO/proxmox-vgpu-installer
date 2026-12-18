@@ -169,16 +169,28 @@ Run `./proxmox-installer.sh --help` for the full reference. The interactive menu
   - The host and the VMs must use the same timezone.
 - **Community mirror (unofficial)**: `--mirror` downloads host drivers from
   `alist.homelabproject.cc/p/foxipan/vGPU/` via its Alist API. This is a third-party host, not NVIDIA;
-  files can be unavailable or replaced by an HTML/CrowdSec challenge. Checksums from the catalog or
-  `--sha256` are still verified. Without `--mirror`, the NVIDIA Licensing Portal remains the default.
+  files can be unavailable or replaced by an HTML/CrowdSec challenge. Mirror downloads are fail-closed:
+  the host driver must match a pinned SHA256 in the 9th column of `data/drivers.tsv` (or
+  `drivers.local.tsv`) or passed with `--sha256 <64-hex-hash>`. For a zip, the extracted
+  `*-vgpu-kvm.run` is checked; the zip itself is only a container. Without a pinned hash the mirror
+  download is refused. Without `--mirror`, the NVIDIA Licensing Portal remains the default.
+  Pinned host hashes are included for vGPU 18.0, 19.4, 19.5 and 19.6; for other releases pass
+  `--sha256` or add the hash to your local catalog.
   `--guest-drivers linux|windows|both` saves matching guest installers under the work directory when
   the mirror offers separate files. `--lxc-fallback` (or an interactive yes) can retry through an
-  isolated browser LXC; this fallback is experimental and needs `pct`/`pveam` and disk space.
+  isolated browser LXC; this fallback is experimental and needs `pct`/`pveam` and disk space. Files
+  pulled back from the container are checked against the same pinned SHA256 before use. noVNC/VNC
+  listen only on container loopback (never exposed on the network).
 - **Experimental merged driver**: `--merged-driver <release>` builds with the third-party
   vGPU-Unlock-Patcher (supports 17.3, 18.0, 19.4, 19.5 and 19.6; pinned commits in `data/merged.tsv`).
   It needs the listed NVIDIA `.run` input(s) via `--file` (or the work directory), is only available after
   step 1, and replaces the normal step 2 when installed. Pass `--merged-install` for non-interactive
-  installation. See `docs/FORK-REVIEW.md` for the audit of this and other fork features.
+  installation. Every input used is checked against its per-file SHA256 in `data/merged.tsv` (columns
+  `vgpu_sha256`, `gnrl_sha256`, `grid_sha256`); missing or mismatching hashes stop the build. Add your
+  hashes in `data/merged.local.tsv` (same format, takes precedence) or update the catalog. See
+  `docs/FORK-REVIEW.md` for the audit of this and other fork features.
+  The vGPU input hashes for 18.0, 19.4, 19.5 and 19.6 are pinned; GNRL/GRID input hashes are
+  intentionally left for the user to pin from their NVIDIA files before using `general-merge`.
 - **State** lives in `/var/lib/proxmox-vgpu-installer/state`, so it no longer matters which directory you
   start from. Logs go to `/var/log/proxmox-vgpu-installer.log`.
 
@@ -188,10 +200,10 @@ Local files take precedence over the bundled data. Both formats use a pipe (`|`)
 
 | File | Content |
 |---|---|
-| [`data/drivers.tsv`](data/drivers.tsv) | vGPU release, host version, max kernel, checksum, download URL, guest versions |
+| [`data/drivers.tsv`](data/drivers.tsv) | vGPU release, host version, max kernel, MD5, download URL, guest versions, notes, optional SHA256 (9th column) |
 | [`data/gpu_info.psv`](data/gpu_info.psv) | PCI device id, name, `Yes` (unlock) / `Native` / `No`, supported branches, chip |
-| [`data/merged.tsv`](data/merged.tsv) | Experimental merged-driver patcher branches, pinned commits and input files |
-| `data/drivers.local.tsv`, `data/gpu_info.local.psv` | your own additions (not tracked, take precedence) |
+| [`data/merged.tsv`](data/merged.tsv) | Experimental merged-driver patcher branches, pinned commits, input files and per-file SHA256 columns |
+| `data/drivers.local.tsv`, `data/gpu_info.local.psv`, `data/merged.local.tsv` | your own additions/overrides (not tracked, take precedence) |
 
 - **Check for updates**: `tools/check-upstream.sh` compares the catalog with NVIDIA's release notes, the
   Proxmox-tested kernel matrix and the vgpu_unlock patches, and lists what is missing or wrong.

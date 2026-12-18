@@ -5,6 +5,12 @@
 Fixes for problems reported in the comments on the original blog post.
 
 ### Fixed
+- Mirror downloads, the browser-LXC fallback and merged-driver inputs are now verified against pinned
+  SHA256 values before they are used as root. Mirror host drivers require a pinned hash (catalog or
+  `--sha256`); zips are checked after extracting the `*-vgpu-kvm.run`; merged inputs fail closed on a
+  missing/mismatched hash. Host SHA256 pins for 18.0, 19.4, 19.5 and 19.6 are included; other mirror
+  releases require `--sha256`, and GNRL/GRID hashes must be pinned in `data/merged.local.tsv` before
+  `general-merge` is accepted. noVNC now listens only on container loopback `127.0.0.1:6080`.
 - Passthrough rules now match vendor and device id as well as the PCI address, and never bind PCI bridges.
   Before, a NIC that took the address of a removed GPU was bound to vfio-pci.
 - `--uninstall` removes the passthrough rules by default, reloads udev, rebuilds the initramfs, and lists

@@ -83,11 +83,22 @@ partial file behind. Retry later, download the NVIDIA package from the official 
 `--file`, or explicitly opt in to `--lxc-fallback` (experimental browser container). `--guest-drivers`
 only downloads guest drivers when the mirror has separate files; otherwise use the full NVIDIA portal zip.
 
+Mirror downloads are never trusted implicitly. A host driver is only accepted when its SHA256 matches
+the 9th column of `data/drivers.tsv`/`drivers.local.tsv` or the value given with `--sha256 <hash>`;
+otherwise the installer stops before downloading. Compute it on a machine you trust from the official
+NVIDIA file: `sha256sum NVIDIA-Linux-x86_64-580.126.08-vgpu-kvm.run`. For a zip, the hash refers to the
+extracted `*-vgpu-kvm.run`. Files pulled back through the browser-LXC fallback are checked against the
+same hash. The container's noVNC/VNC services listen only on container loopback (`127.0.0.1:6080/5901`),
+not on the network.
+
 ## Experimental merged-driver builder
 
 `./proxmox-installer.sh --merged-driver 19.6` runs third-party vGPU-Unlock-Patcher code as root after
 step 1. Place the required NVIDIA `.run` input(s) in the work directory or pass one with `--file`; see
-`data/merged.tsv` for exact names and pinned commits. `general-merge` also needs the matching consumer
+`data/merged.tsv` for exact names, pinned commits and per-file `vgpu_sha256`/`gnrl_sha256`/`grid_sha256`
+columns. Every input used is verified against its pinned SHA256; a missing or mismatching hash stops the
+build before `patch.sh` runs. Add local overrides in `data/merged.local.tsv` (same 12-column format).
+`general-merge` also needs the matching consumer
 `.run`. The patcher can take several minutes and replaces the installed NVIDIA driver only if you confirm
 (or pass `--merged-install`). Failure leaves the normal installation path untouched.
 

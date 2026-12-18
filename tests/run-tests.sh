@@ -520,6 +520,10 @@ else
 fi
 assert_contains "merged catalog lists verified 19.6 branch" "$(installer --list-merged-drivers)" "19.6"
 assert_contains "help lists mirror option" "$(installer --help)" "--mirror"
+assert_file_contains "noVNC listens only on container loopback" "$ROOT/tools/browser-lxc/supervisor.sh" "127.0.0.1:6080"
+assert_not_contains "noVNC is not bound to all interfaces" "$(cat "$ROOT/tools/browser-lxc/supervisor.sh")" "websockify --web /usr/share/novnc 6080"
+[[ "$(awk -F'|' '!/^#/ && NF {print NF}' "$ROOT/data/merged.tsv" | sort -u)" == "12" ]] && ok "merged catalog has 12 columns with SHA256 fields" || fail "merged catalog has 12 columns with SHA256 fields"
+[[ "$(awk -F'|' '!/^#/ && NF {print NF}' "$ROOT/data/drivers.tsv" | sort -u)" == "9" ]] && ok "driver catalog has 9 columns with SHA256 field" || fail "driver catalog has 9 columns with SHA256 field"
 
 # OpenZFS 2.4: every new feature must block a downgrade to 6.x.
 reset_env
@@ -615,14 +619,22 @@ reset_env
     export MIRROR_FIXTURE="$ROOT/tests/fixtures/mirror.json" MIRROR_DL_BASE="https://mirror.invalid/p"
     export MOCK_CURL_MODE=ok WORK_DIR=/tmp/mirrorwork STATE_DIR=/tmp/mirrorstate STATE_FILE=/tmp/mirrorstate/state DLS_HEALTH_RETRIES=1
     rm -rf "$WORK_DIR" "$STATE_DIR"; mkdir -p "$WORK_DIR"
+    mock_sha="$(printf 'mock driver content\n' | sha256sum | awk '{print $1}')"
+    printf 'mock driver content\n' >/tmp/mockpulled
     spec="$(mirror_resolve_host 20.1 595.71.03)"
     assert_contains "mirror host resolves original run" "$spec" "|run|NVIDIA-Linux-x86_64-595.71.03-vgpu-kvm.run"
     guest="$(mirror_resolve_guest 20.1 595.71.03 linux 595.71.05)"
     assert_contains "mirror guest resolves linux" "$guest" "NVIDIA-Linux-x86_64-595.71.05-grid.run"
-    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/direct.run" run >/tmp/mirror-direct.log 2>&1
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/direct.run" run "$mock_sha" >/tmp/mirror-direct.log 2>&1
     assert_file_contains "mirror download writes destination" /tmp/mirrorwork/direct.run "mock driver content"
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/bad.run" run "$(printf 'not-the-hash' | sha256sum | awk '{print $1}')" >/tmp/mirror-bad.log 2>&1 && fail "mirror rejects wrong SHA256" || ok "mirror rejects wrong SHA256"
+    [[ ! -e /tmp/mirrorwork/bad.run ]] && ok "wrong hash leaves no run file" || fail "wrong hash leaves no run file"
     : >"$MOCK_LOG"
-    DRIVER_BRANCH=20.1 C_HOST=595.71.03 C_MD5="" MOCK_CURL_MODE=ok MIRROR_MODE=true
+    ( DRIVER_BRANCH=20.1 C_HOST=595.71.03 C_MD5="" MIRROR_MODE=true MOCK_CURL_MODE=ok; unset DRIVER_SHA256; obtain_driver >/tmp/mirror-nohash.log 2>&1 ) && fail "mirror refuses missing SHA256" || ok "mirror refuses missing SHA256"
+    assert_contains "missing hash gives clear error" "$(cat /tmp/mirror-nohash.log)" "no pinned SHA256"
+    [[ ! -e "$WORK_DIR/NVIDIA-Linux-x86_64-595.71.03-vgpu-kvm.run" ]] && ok "missing hash downloads nothing" || fail "missing hash downloads nothing"
+    : >"$MOCK_LOG"
+    DRIVER_BRANCH=20.1 C_HOST=595.71.03 C_MD5="" MOCK_CURL_MODE=ok MIRROR_MODE=true DRIVER_SHA256="$mock_sha"
     obtain_driver >/tmp/mirror-obtain.log 2>&1
     assert_eq "obtain_driver via mirror exit" "$?" "0"
     [[ -f "$WORK_DIR/NVIDIA-Linux-x86_64-595.71.03-vgpu-kvm.run" ]] && ok "mirror host driver saved under catalog filename" || fail "mirror host driver saved under catalog filename"
@@ -633,26 +645,29 @@ reset_env
     [[ -s "$WORK_DIR/guest-drivers/20.1/NVIDIA-Linux-x86_64-595.71.05-grid.run" ]] && ok "linux guest driver downloaded" || fail "linux guest driver downloaded"
     [[ -s "$WORK_DIR/guest-drivers/20.1/596.36_grid_win10_win11_server2022_dch_64bit_international.exe" ]] && ok "windows guest driver downloaded" || fail "windows guest driver downloaded"
     export MOCK_CURL_MODE=html LXC_FALLBACK_MODE=false ASSUME_YES=true
-    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/html.run" run >/tmp/mirror-html.log 2>&1 && fail "HTML mirror response rejected" || ok "HTML mirror response rejected"
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/html.run" run "$mock_sha" >/tmp/mirror-html.log 2>&1 && fail "HTML mirror response rejected" || ok "HTML mirror response rejected"
     [[ ! -e /tmp/mirrorwork/html.run && ! -e /tmp/mirrorwork/html.run.part ]] && ok "HTML response leaves no partial file" || fail "HTML response leaves no partial file"
 
     # Browser-LXC fallback: mocked container creation, pull back, reuse and HTML rejection.
     export MOCK_CURL_MODE=html MOCK_PCT_DIR=/tmp/mock-pct-lxc LXC_FALLBACK_MODE=true ASSUME_YES=true
-    export LXC_BROWSER_POLL_ATTEMPTS=1 LXC_BROWSER_POLL_INTERVAL=0 STATE_DIR=/tmp/lxcstate
+    export LXC_BROWSER_POLL_ATTEMPTS=1 LXC_BROWSER_POLL_INTERVAL=0 STATE_DIR=/tmp/lxcstate MOCK_PCT_PULL_SOURCE=/tmp/mockpulled
     rm -rf "$MOCK_PCT_DIR" "$STATE_DIR" /tmp/mirrorwork/lxc.run /tmp/mirrorwork/lxc.run.part; mkdir -p "$STATE_DIR"
-    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc.run" run >/tmp/lxc-fallback.log 2>&1
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc.run" run "$mock_sha" >/tmp/lxc-fallback.log 2>&1
     assert_eq "lxc fallback succeeds with mock" "$?" "0"
-    assert_file_contains "lxc fallback pulls file" /tmp/mirrorwork/lxc.run "mock downloaded driver"
+    assert_file_contains "lxc fallback pulls file" /tmp/mirrorwork/lxc.run "mock driver content"
     assert_contains "lxc container created on first use" "$(cat "$MOCK_LOG")" "pct create 9000"
     : >"$MOCK_LOG"; rm -f /tmp/mirrorwork/lxc2.run
-    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc2.run" run >/tmp/lxc-reuse.log 2>&1
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc2.run" run "$mock_sha" >/tmp/lxc-reuse.log 2>&1
     assert_eq "lxc reuse succeeds" "$?" "0"
     assert_contains "lxc reuses existing container" "$(cat "$MOCK_LOG")" "pct exec 9000"
     assert_not_contains "lxc does not create second container" "$(cat "$MOCK_LOG")" "pct create"
+    rm -f /tmp/mirrorwork/lxc-badhash.run /tmp/mirrorwork/lxc-badhash.run.part
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc-badhash.run" run "$(printf 'wrong\n' | sha256sum | awk '{print $1}')" >/tmp/lxc-badhash.log 2>&1 && fail "lxc pull rejects wrong SHA256" || ok "lxc pull rejects wrong SHA256"
+    [[ ! -e /tmp/mirrorwork/lxc-badhash.run && ! -e /tmp/mirrorwork/lxc-badhash.run.part ]] && ok "lxc wrong hash cleaned up" || fail "lxc wrong hash cleaned up"
     printf '<!doctype html><html>CrowdSec Challenge</html>\n' >/tmp/pulled-html
     export MOCK_PCT_PULL_SOURCE=/tmp/pulled-html
     rm -f /tmp/mirrorwork/lxc3.run /tmp/mirrorwork/lxc3.run.part
-    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc3.run" run >/tmp/lxc-html.log 2>&1 && fail "lxc HTML pull rejected" || ok "lxc HTML pull rejected"
+    mirror_download_asset "https://mirror.invalid/file" "/tmp/mirrorwork/lxc3.run" run "$mock_sha" >/tmp/lxc-html.log 2>&1 && fail "lxc HTML pull rejected" || ok "lxc HTML pull rejected"
     [[ ! -e /tmp/mirrorwork/lxc3.run && ! -e /tmp/mirrorwork/lxc3.run.part ]] && ok "lxc rejected pull cleaned up" || fail "lxc rejected pull cleaned up"
     unset MOCK_PCT_PULL_SOURCE
 )
@@ -688,10 +703,18 @@ PATCH
         /usr/bin/git commit -q -m fake-patcher
     )
     sha="$(cd /tmp/fake-patcher && /usr/bin/git rev-parse HEAD)"
-    printf '99.1|/tmp/fake-patcher|fakebranch|%s|NVIDIA-Linux-x86_64-580.159.01-vgpu-kvm.run|NVIDIA-Linux-x86_64-580.159.03.run|NVIDIA-Linux-x86_64-580.159.03-grid.run|vgpu-kvm general-merge|fake test\n' "$sha" >/tmp/fake-merged.tsv
-    : >"$WORK_DIR/NVIDIA-Linux-x86_64-580.159.01-vgpu-kvm.run"
-    : >"$WORK_DIR/NVIDIA-Linux-x86_64-580.159.03.run"
+    vgpu="NVIDIA-Linux-x86_64-580.159.01-vgpu-kvm.run"
+    gnrl="NVIDIA-Linux-x86_64-580.159.03.run"
+    grid="NVIDIA-Linux-x86_64-580.159.03-grid.run"
+    : >"$WORK_DIR/$vgpu"
+    : >"$WORK_DIR/$gnrl"
     chmod 644 "$WORK_DIR"/*.run
+    sha_vgpu="$(sha256sum "$WORK_DIR/$vgpu" | awk '{print $1}')"
+    sha_gnrl="$(sha256sum "$WORK_DIR/$gnrl" | awk '{print $1}')"
+    printf '99.1|/tmp/fake-patcher|fakebranch|%s|%s|%s|%s|%s|%s||vgpu-kvm general-merge|fake test\n' \
+        "$sha" "$vgpu" "$sha_vgpu" "$gnrl" "$sha_gnrl" "$grid" >/tmp/fake-merged.tsv
+    printf '99.1|/tmp/fake-patcher|fakebranch|%s|%s||%s|%s|%s||vgpu-kvm general-merge|no vgpu hash\n' \
+        "$sha" "$vgpu" "$gnrl" "$sha_gnrl" "$grid" >/tmp/fake-merged-nohash.tsv
     : >"$MOCK_LOG"
     MERGED_CATALOG=/tmp/fake-merged.tsv MERGED_RELEASE=99.1 MERGED_MODE=vgpu-kvm MERGED_INSTALL=true
     state_set STEP "2"; state_set VGPU_SUPPORT Native; state_set SELECTED_GPUS ""; state_set NEEDS_SRIOV false; state_set NATIVE_OVERRIDES false
@@ -701,6 +724,12 @@ PATCH
     assert_contains "merged builder calls patcher with mode" "$(cat "$WORK_DIR/merged/fakebranch/patch-args.txt" 2>/dev/null)" "--repack vgpu-kvm"
     assert_contains "merged builder installs patched run" "$(cat "$MOCK_LOG")" "driver-install fake-patched.run --dkms -m=kernel -s"
     assert_eq "merged branch stored" "$(state_get MERGED_BRANCH)" "fakebranch"
+    rm -rf "$WORK_DIR/merged" "$WORK_DIR/merged-nohash"
+    MERGED_DIR=/tmp/mergedwork/merged-nohash MERGED_CATALOG=/tmp/fake-merged-nohash.tsv PATH="/tmp/realgitbin:$PATH" run_merged_driver >/tmp/merged-nohash.log 2>&1
+    assert_eq "merged builder refuses missing input SHA256" "$?" "1"
+    assert_contains "merged missing hash error" "$(cat /tmp/merged-nohash.log)" "Missing or invalid SHA256 for VGPU"
+    [[ ! -e "$WORK_DIR/merged-nohash/fakebranch/patch-args.txt" ]] && ok "merged patcher not run without hash" || fail "merged patcher not run without hash"
+    MERGED_DIR=/tmp/mergedwork/merged MERGED_CATALOG=/tmp/fake-merged.tsv
     rm -rf "$WORK_DIR/merged"
     DRY_RUN=true PATH="/tmp/realgitbin:$PATH" run_merged_driver >/tmp/merged-dry.log 2>&1
     [[ ! -e "$WORK_DIR/merged/fakebranch" ]] && ok "merged dry-run clones nothing" || fail "merged dry-run clones nothing"

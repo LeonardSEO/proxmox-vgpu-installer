@@ -40,10 +40,12 @@ jobs:
       - name: Validate data files
         run: |
           awk -F'|' '!/^#/ && NF != 6 { print FILENAME": line "NR": expected 6 columns"; bad=1 } END { exit bad }' data/gpu_info.psv
-          awk -F'|' '!/^#/ && NF && NF != 8 { print FILENAME": line "NR": expected 8 columns"; bad=1 } END { exit bad }' data/drivers.tsv
+          awk -F'|' '!/^#/ && NF && NF != 9 { print FILENAME": line "NR": expected 9 columns"; bad=1 } END { exit bad }' data/drivers.tsv
+          awk -F'|' '!/^#/ && NF && $9 !~ /^([0-9a-f]{64})?$/ { print FILENAME": line "NR": bad sha256"; bad=1 } END { exit bad }' data/drivers.tsv
           awk -F'|' '!/^#/ && $4 !~ /^(Yes|No|Native)$/ { print "gpu_info.psv line "NR": bad vgpu value "$4; bad=1 } END { exit bad }' data/gpu_info.psv
           awk -F'|' '!/^#/ && NF && ($6 == "" || $7 == "") { print "drivers.tsv line "NR": missing guest version"; bad=1 } END { exit bad }' data/drivers.tsv
-          awk -F'|' '!/^#/ && NF != 9 { print FILENAME": line "NR": expected 9 columns"; bad=1 } END { exit bad }' data/merged.tsv
+          awk -F'|' '!/^#/ && NF && NF != 12 { print FILENAME": line "NR": expected 12 columns"; bad=1 } END { exit bad }' data/merged.tsv
+          awk -F'|' '!/^#/ && NF && ($6 !~ /^([0-9a-f]{64})?$/ || $8 !~ /^([0-9a-f]{64})?$/ || $10 !~ /^([0-9a-f]{64})?$/) { print FILENAME": line "NR": bad sha256"; bad=1 } END { exit bad }' data/merged.tsv
           cut -d'|' -f2 data/gpu_info.psv | grep -v '^#' | sort | uniq -d | grep . && { echo "duplicate device ids"; exit 1; } || true
       - name: Compare catalog with NVIDIA, Proxmox and vgpu_unlock upstream
         run: bash tools/check-upstream.sh

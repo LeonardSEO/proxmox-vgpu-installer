@@ -7,7 +7,7 @@ VGPU_PROXMOX_REPO="${VGPU_PROXMOX_REPO:-https://gitlab.com/polloloco/vgpu-proxmo
 PATCH_DIR="$WORK_DIR/vgpu-proxmox"
 
 # Catalog fields (filled by catalog_get)
-C_BRANCH="" C_HOST="" C_MAXK="" C_MD5="" C_URL="" C_GUEST_LINUX="" C_GUEST_WIN="" C_NOTES=""
+C_BRANCH="" C_HOST="" C_MAXK="" C_MD5="" C_URL="" C_GUEST_LINUX="" C_GUEST_WIN="" C_NOTES="" C_SHA256=""
 
 catalog_lines() {
     local f
@@ -27,7 +27,8 @@ catalog_get() {
     local line
     line="$(catalog_lines | awk -F'|' -v b="$1" '$1 == b { print; exit }')"
     [[ -n "$line" ]] || return 1
-    IFS='|' read -r C_BRANCH C_HOST C_MAXK C_MD5 C_URL C_GUEST_LINUX C_GUEST_WIN C_NOTES <<<"$line"
+    C_SHA256=""
+    IFS='|' read -r C_BRANCH C_HOST C_MAXK C_MD5 C_URL C_GUEST_LINUX C_GUEST_WIN C_NOTES C_SHA256 <<<"$line"
 }
 
 catalog_branch_for_host() {
@@ -226,7 +227,12 @@ obtain_driver() {
             DRIVER_FILE="$candidate"; DRIVER_AUTO_FOUND=true; break
         done
         if [[ -z "$DRIVER_FILE" && "${MIRROR_MODE:-false}" == true ]]; then
-            local spec url kind mirror_name saved
+            local spec url kind mirror_name saved expected_sha="${DRIVER_SHA256:-${C_SHA256:-}}"
+            if [[ -z "$expected_sha" ]]; then
+                die "Refusing mirror download for vGPU $DRIVER_BRANCH: no pinned SHA256. Add a 64-hex sha256 value in the 9th column of data/drivers.tsv (or drivers.local.tsv), or pass --sha256 <hash>."
+            fi
+            expected_sha="${expected_sha,,}"
+            [[ "$expected_sha" =~ ^[0-9a-f]{64}$ ]] || die "Invalid SHA256 '$expected_sha' for mirror download of vGPU $DRIVER_BRANCH (expected 64 hex characters)."
             spec="$(mirror_resolve_host "$DRIVER_BRANCH" "$C_HOST" || true)"
             if [[ -z "$spec" ]]; then
                 die "No original host driver for vGPU $DRIVER_BRANCH ($C_HOST) found on the unofficial mirror. Use --file/--url or the NVIDIA portal."
@@ -237,10 +243,19 @@ obtain_driver() {
             else
                 saved="$WORK_DIR/$file"
             fi
-            mirror_download_asset "$url" "$saved" "$kind" || die "Could not download $mirror_name from the unofficial mirror. Download it manually from the NVIDIA portal and pass --file."
-            DRIVER_FILE="$saved"
-            DRIVER_AUTO_FOUND=true
-            [[ "$kind" == zip ]] && extract_zip_driver "$DRIVER_FILE"
+            if [[ "$kind" == zip ]]; then
+                mirror_download_asset "$url" "$saved" zip || die "Could not download $mirror_name from the unofficial mirror. Download it manually from the NVIDIA portal and pass --file."
+                DRIVER_FILE="$saved"
+                DRIVER_AUTO_FOUND=true
+                extract_zip_driver "$DRIVER_FILE"
+                if [[ "$DRY_RUN" != true ]]; then
+                    verify_sha256_file "$DRIVER_FILE" "$expected_sha" || die "Refusing extracted host driver from $mirror_name: SHA256 does not match the pinned value."
+                fi
+            else
+                mirror_download_asset "$url" "$saved" run "$expected_sha" || die "Could not download or verify $mirror_name from the unofficial mirror. Download it manually from the NVIDIA portal and pass --file."
+                DRIVER_FILE="$saved"
+                DRIVER_AUTO_FOUND=true
+            fi
         fi
         if [[ -z "$DRIVER_FILE" ]]; then
             if [[ -z "$C_URL" ]]; then
@@ -272,9 +287,10 @@ verify_driver() {
     [[ "$DRY_RUN" == true ]] && return 0
     [[ -f "$DRIVER_FILE" ]] || die "Driver file $DRIVER_FILE missing"
     if [[ -n "${DRIVER_SHA256:-}" ]]; then
-        local sum
-        sum="$(sha256sum "$DRIVER_FILE" | awk '{print $1}')"
-        [[ "$sum" == "${DRIVER_SHA256,,}" ]] || die "SHA256 mismatch for $DRIVER_FILE (got $sum)"
+        verify_sha256_file "$DRIVER_FILE" "$DRIVER_SHA256" || die "SHA256 verification failed for $DRIVER_FILE"
+        log_info "SHA256 checksum verified"
+    elif [[ -n "${C_SHA256:-}" ]]; then
+        verify_sha256_file "$DRIVER_FILE" "$C_SHA256" || die "SHA256 verification failed for $DRIVER_FILE"
         log_info "SHA256 checksum verified"
     elif [[ -n "$C_MD5" ]]; then
         local sum
