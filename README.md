@@ -208,12 +208,16 @@ Local files take precedence over the bundled data. Both formats use a pipe (`|`)
   at 06:27 UTC, on relevant changes to main and on manual dispatch from main. The run summary
   lists missing Linux PCI IDs, model name differences and vGPU release limits.
   Run the read-only audit locally with `python3 tools/gpu_audit.py` (Python 3.9+).
-- **Draft updates**: New [NVIDIA vGPU matrix](https://docs.nvidia.com/vgpu/gpus-supported-by-vgpu.html)
-  names go into `data/nvidia-vgpu-models.txt` for review. The workflow refreshes one draft from
+- **Automatic merges**: Ready PRs targeting `main` are squash-merged after the Codex
+  connector reports a completed review with no findings and all five CI jobs pass
+  on the same commit. Drafts and requests for changes block merging. Keep a PR in
+  draft while it needs human review. The manual merge workflow only previews decisions.
+- **GPU updates**: New [NVIDIA vGPU matrix](https://docs.nvidia.com/vgpu/gpus-supported-by-vgpu.html)
+  names go into `data/nvidia-vgpu-models.txt` for review. The workflow refreshes one ready PR from
   `automation/nvidia-vgpu`. It only adds missing PCI IDs with an exact NVIDIA Linux/KVM model
   match, an unambiguous NVIDIA device mapping, a chip label from pci.ids and at least one
-  compatible full driver branch. Existing GPU rows stay unchanged. Review subsystem IDs and
-  hardware compatibility before merging. Keep manual edits off the generated branch.
+  compatible full driver branch. Existing GPU rows stay unchanged. Automated checks do not verify
+  subsystem IDs or test physical hardware. Keep manual edits off the generated branch.
 - **Check for updates**: `tools/check-upstream.sh` compares the catalog with NVIDIA's release notes, the
   Proxmox-tested kernel matrix and the vgpu_unlock patches, and lists what is missing or wrong.
 - **New NVIDIA release**: add one line to `drivers.tsv`. Host files with an unknown version still work
