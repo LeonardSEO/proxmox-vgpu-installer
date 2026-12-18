@@ -1,109 +1,132 @@
-# Proxmox vGPU installer
+# NVIDIA vGPU Installer for Proxmox VE
 
-A Bash installer that sets up NVIDIA vGPU on **Proxmox VE 7, 8 and 9**. It works for GPUs NVIDIA supports
-natively (Tesla, Quadro/RTX workstation, datacenter) and for consumer GPUs through
-[vgpu_unlock-rs](https://github.com/mbilker/vgpu_unlock-rs) and the
-[polloloco patches](https://gitlab.com/polloloco/vgpu-proxmox).
+Share one NVIDIA GPU across multiple virtual machines on **Proxmox VE 7, 8 or 9**. This Bash installer matches your GPU to a host driver, checks the Proxmox kernel and sets up the host for vGPU.
 
-Background and the original guide: <https://wvthoog.nl/proxmox-7-vgpu-v3/>
+![Example deployment with one NVIDIA GPU providing a separate vGPU to each of three Proxmox VMs](docs/vgpu-topology.svg)
+
+**[Quick start](#quick-start)** · [GPU compatibility](#gpu-compatibility) · [CLI options](#cli-options) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Changelog](CHANGELOG.md)
+
+Forked from **[wvthoog/proxmox-vgpu-installer](https://github.com/wvthoog/proxmox-vgpu-installer)**. Thanks to [wvthoog](https://github.com/wvthoog) for the original installer and [Proxmox vGPU guide](https://wvthoog.nl/proxmox-7-vgpu-v3/).
 
 ## Quick start
 
+### 1. Check your GPU
+
+Use an **x86_64 Proxmox VE host** with Bash 4.4 or newer. Install Git with `apt install git` if needed. Clone the full repository so the script can load its libraries and hardware catalog.
+
 ```bash
-apt install -y git
 git clone https://github.com/LeonardSEO/proxmox-vgpu-installer.git
 cd proxmox-vgpu-installer
+lspci -nn | grep -Ei 'VGA|3D controller'
+```
+
+Find the NVIDIA ID in brackets. For example, a Tesla T4 shows `[10de:1eb8]`. Use the **last four digits** for the lookup. Both commands below read local data and work without root.
+
+```bash
+./proxmox-installer.sh --lookup-gpu 1eb8
+./proxmox-installer.sh --list-drivers
+```
+
+The fourth field tells you how the installer handles the card. The next field lists driver branches for that PCI ID. See [GPU compatibility](#gpu-compatibility) before choosing a release.
+
+### 2. Prepare the host
+
+> [!IMPORTANT]
+> Schedule a reboot and make sure you have console access. The installer can change APT sources, boot parameters, kernel selection and PCI device bindings. Review the IOMMU groups before assigning other GPUs to passthrough.
+
+Enable Intel VT-d or AMD-Vi in firmware. For cards that use SR-IOV, also enable SR-IOV and Above 4G Decoding. Run the installer as **root** from the repository directory.
+
+```bash
 ./proxmox-installer.sh
 ```
 
-> Since 2.0 the installer is more than one file. Downloading only `proxmox-installer.sh` no longer works;
-> clone the repository or unpack its zip.
+Choose **New vGPU installation**, select the GPU numbers and review the proposed driver and kernel. The installer configures IOMMU and VFIO, updates the initramfs and offers to reboot. With Secure Boot enabled, confirm the signing key in the MOK enrollment screen during reboot.
 
-The installer runs in two steps:
+<details>
+<summary><strong>Already have a driver package? Use a local file or a trusted URL</strong></summary>
 
-1. **Host preparation**:
-   - APT repositories (optional), packages, GPU detection and selection.
-   - Kernel compatibility and pinning, Secure Boot keys.
-   - IOMMU (GRUB **or systemd-boot**), VFIO modules, passthrough of the other GPUs.
-   - vgpu_unlock, if the GPU needs it.
-   - Then it reboots.
-2. **Driver installation**: download or verify the host driver, patch it (unlock only), install it with DKMS,
-   enable the services, check `mdevctl types`, and optionally set up licensing.
-
-Run the script again after the reboot: it notices that step 1 is done and continues with step 2 on its own.
-
-### Getting the driver
-
-The host driver (`NVIDIA-Linux-x86_64-<version>-vgpu-kvm.run`) comes from the
-[NVIDIA Licensing Portal](https://ui.licensing.nvidia.com), where a free evaluation is available. Either
-put the file next to the script or pass it explicitly:
+Download the Linux KVM host driver from the [NVIDIA Licensing Portal](https://ui.licensing.nvidia.com). Keep the file available through the reboot. You can place the original `.run` file next to the script or start the installer with one of these commands. The examples use vGPU 19.4.
 
 ```bash
 ./proxmox-installer.sh --file /root/NVIDIA-Linux-x86_64-580.126.08-vgpu-kvm.run
-./proxmox-installer.sh --file /root/NVIDIA-GRID-Linux-KVM-580.126.08-580.126.09-582.16.zip   # zip from the portal
-./proxmox-installer.sh --url https://my.server/NVIDIA-Linux-x86_64-580.126.08-vgpu-kvm.run --sha256 <hash>
+./proxmox-installer.sh --file /root/NVIDIA-GRID-Linux-KVM-580.126.08-580.126.09-582.16.zip
 ```
 
-The driver file you used is remembered, so step 2 finds it again after the reboot.
+For a direct download, set `DRIVER_URL` to the URL of the `.run` file and `DRIVER_SHA256` to its trusted SHA-256 digest.
 
-## Which driver for which GPU?
+```bash
+./proxmox-installer.sh --url "$DRIVER_URL" --sha256 "$DRIVER_SHA256"
+```
 
-Last supported branch per [NVIDIA's support matrix](https://docs.nvidia.com/vgpu/gpus-supported-by-vgpu.html)
-(December 2026):
+</details>
 
-| GPU generation | Native vGPU | vgpu_unlock (consumer cards) |
-|---|---|---|
-| Maxwell: Tesla M60/M6 · Tesla M10 · GTX 9xx, GTX 750/750 Ti | M60/M6: **16.x** · M10: up to **19.x** | 16.x |
-| Pascal (Tesla P4/P6/P40/P100, GTX 10xx, Quadro P) | **16.x only** (maintenance ended July 2026) | 16.x |
-| Volta (V100, V100S) | up to **19.x** | n/a |
-| Turing: Tesla T4 · Quadro RTX 6000/8000 · consumer (RTX 20xx, GTX 16xx, T1000) | T4: 16.x - **21.x** · Quadro RTX: up to 19.x | 16.x - 19.0 (as far as patches exist) |
-| Ampere / Ada / Hopper (A-series, L-series, H100/H200) | 16.x - **21.x**, uses **SR-IOV** | not possible |
-| Blackwell (RTX PRO 6000/5000 Blackwell) | 18.x - **21.x**, uses **SR-IOV** | not possible |
+### 3. Resume and verify
 
-The installer only offers releases that match your GPU, your kernel, your ZFS root pool and (for unlock) an
-existing patch. **16.14 is currently the best release for Pascal and Maxwell.** It builds on kernels up to 7.0.
+After reboot, return to the same directory and run the installer again as root. It reads the saved selection, installs the host driver with DKMS and starts the vGPU services.
 
-Tesla M4/M40 and Kepler cards (K80, K40) were never vGPU capable.
+```bash
+./proxmox-installer.sh
+```
 
-Consumer Ampere, Ada and Blackwell cards (RTX 30/40/50) and workstation Ampere cards without official vGPU
-support, such as the RTX A4000, cannot be unlocked.
+Check that the driver sees the GPU and that Proxmox has vGPU profiles to assign.
+
+```bash
+nvidia-smi
+mdevctl types
+```
+
+In Proxmox, open **VM → Hardware → Add → PCI Device** and choose an **MDev Type**. On SR-IOV cards, select a separate virtual function for each VM. Install the matching NVIDIA guest driver inside each VM and configure licensing.
+
+If the profile list is empty, run `./proxmox-installer.sh --diagnose` and follow the [troubleshooting guide](docs/TROUBLESHOOTING.md).
+
+## GPU compatibility
+
+| Lookup result | What it means | Examples |
+| --- | --- | --- |
+| `Native` | The GPU supports vGPU directly. Check the branch for your exact model. | Tesla P4 and P40 (16.x), T4 (through 21.x), A10 (SR-IOV) |
+| `Yes` | The community path uses [vgpu_unlock-rs](https://github.com/mbilker/vgpu_unlock-rs) and a matching [polloloco patch](https://gitlab.com/polloloco/vgpu-proxmox). | Selected Maxwell and Pascal cards (16.x) and Turing cards (up to 19.0, patch dependent) |
+| `No` | The catalog marks this device as unsupported for vGPU. | GeForce RTX 30, 40 and 50 series, RTX A4000, Tesla M40 |
+| No match | Check the device ID against the [GPU database](data/gpu_info.psv) and [NVIDIA support matrix](https://docs.nvidia.com/vgpu/gpus-supported-by-vgpu.html). | New or unlisted PCI IDs |
+
+**Model matters.** The Tesla M60 and M6 use 16.x, while the M10, V100 and Quadro RTX 6000/8000 have entries through 19.x. For Pascal cards, the [driver catalog](data/drivers.tsv) lists 16.14 with a maximum kernel series of 7.0. Use the same model or generation for a multi-GPU setup. All selected cards must share a driver branch.
 
 ### Kernel compatibility
 
-Each release in [`data/drivers.tsv`](data/drivers.tsv) records the newest kernel series it is known to
-build on, taken from the [Proxmox-tested matrix](https://pve.proxmox.com/wiki/NVIDIA_vGPU_on_Proxmox_VE#Software_Versions)
-where available (for example 19.8, 20.4 and 21.1 on kernel 7.0 and 7.3). If your running kernel is newer, the installer offers to install and pin a compatible
-`proxmox-kernel` (the `-signed` variant when Secure Boot is on). To undo the pin, run
-`proxmox-boot-tool kernel unpin`.
+The [driver catalog](data/drivers.tsv) records the newest known kernel series for each release, using the [Proxmox compatibility table](https://pve.proxmox.com/wiki/NVIDIA_vGPU_on_Proxmox_VE#Software_Versions) where available. If your kernel is newer, the installer may offer to install and pin a compatible kernel. To remove an existing pin, run `proxmox-boot-tool kernel unpin`.
 
-**ZFS root on PVE 9.2+:** pools created or upgraded with OpenZFS 2.4 (kernel 7.0) can have features such as
-`block_cloning_endian` that kernel 6.x cannot read. Booting such a host with a pinned 6.x kernel ends in the
-initramfs shell. The installer detects this, refuses the pin and only offers releases that work with your
-current kernel.
+> [!WARNING]
+> On a ZFS root pool, newer features such as `block_cloning_endian` can prevent an older kernel from importing the pool at boot. The installer checks for incompatible ZFS features before offering a downgrade. If it blocks a kernel pin, choose a driver that builds on your current kernel.
 
-## Options
+## CLI options
+
+Run `./proxmox-installer.sh --help` for the full reference. The interactive menu also offers upgrades, driver downloads and per-VM hookscripts.
+
+<details>
+<summary><strong>Installation, diagnostics and removal flags</strong></summary>
 
 ```
 --step <1|2>                Force a step
 --file <path> / --url <url> Host driver (.run or NVIDIA .zip)
---sha256 <hash>             Verify the driver
---driver <release>          e.g. 19.4 or 16.14 (non-interactive)
+--sha256 <hash>             Verify the .run file
+--driver <release>          Choose a release, e.g. 19.4 or 16.14
 --gpu <n[,n]>               GPU number(s) to use for vGPU; the rest can be passed through
 --force-support Yes|Native  Use a GPU that is missing or marked unsupported in the database
 --skip-kernel-check         Do not pin an older kernel
 --yes                       Accept defaults (non-interactive)
---dry-run                   Show what would happen without changing anything
+--dry-run                   Preview the installation steps
 --debug                     Show command output
 --diagnose                  Write a diagnostics report for bug reports
 --list-drivers              Show the driver catalog
 --lookup-gpu <pci id>       Look up a GPU, e.g. --lookup-gpu 1eb8
 --licensing                 Licensing server menu (install / reinstall / remove)
---uninstall                 Remove everything this script installed
+--uninstall                 Choose which installed components to remove
 ```
 
-The interactive menu also offers driver upgrades, download-only, a per-VM hookscript and diagnostics.
+</details>
 
-## Features
+**Removal** is interactive. The installer leaves IOMMU kernel parameters and VFIO modules in place.
+
+## Host configuration
 
 - **Multiple GPUs**: pick one or more GPUs of the same generation for vGPU. The others (with the rest of
   their IOMMU group) are bound to `vfio-pci`. GPUs that share an IOMMU group with a vGPU card are skipped,
@@ -125,16 +148,15 @@ The interactive menu also offers driver upgrades, download-only, a per-VM hooksc
   `frame_rate_limiter=0`.
 - **Licensing**: optional [FastAPI-DLS](https://git.collinwebdesigns.de/oscar.krause/fastapi-dls) container
   with install, reinstall and remove. It generates `license_linux.sh` and `license_windows.ps1` plus the
-  server certificate those scripts verify. It can disable Docker's iptables handling, which breaks Proxmox
-  SDN SNAT.
+  server certificate those scripts verify. The installer offers to disable Docker’s iptables handling to avoid conflicts with Proxmox SDN SNAT.
   - Out of the box FastAPI-DLS only licenses 17.x and older guests.
   - The host and the VMs must use the same timezone.
 - **State** lives in `/var/lib/proxmox-vgpu-installer/state`, so it no longer matters which directory you
   start from. Logs go to `/var/log/proxmox-vgpu-installer.log`.
 
-## Keeping it up to date
+## Catalog maintenance
 
-Driver releases and GPU support are data, not code:
+Local files take precedence over the bundled data. Both formats use a pipe (`|`) as the delimiter.
 
 | File | Content |
 |---|---|
@@ -157,24 +179,15 @@ Driver releases and GPU support are data, not code:
 
 ## Development
 
+[![CI](https://github.com/LeonardSEO/proxmox-vgpu-installer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeonardSEO/proxmox-vgpu-installer/actions/workflows/ci.yml)
+
 ```bash
-tests/docker-test.sh      # shellcheck + test suite in Debian 12 and 13 containers
+tests/docker-test.sh      # shellcheck + test suite in Debian 11, 12 and 13 containers
 ```
 
-The tests run the real installer against mocked Proxmox commands (`tests/mocks/mock.sh`). Add a test for
+Run the tests in disposable containers because they modify `/etc`. They run the real installer against mocked Proxmox commands (`tests/mocks/mock.sh`). Add a test for
 every bug you fix.
 
 See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for common problems and [CHANGELOG.md](CHANGELOG.md)
 for what changed. [docs/ISSUES.md](docs/ISSUES.md) maps every open GitHub issue and pull request to its fix,
 and [docs/COMPARISON.md](docs/COMPARISON.md) explains what was taken from the community forks.
-
-## FAQ
-
-**Does this work on XCP-ng, ESXi or plain Debian?** No. The script is specific to Proxmox VE (`pveversion`,
-`proxmox-boot-tool`, Proxmox kernels and mdev integration).
-
-**Can I use vGPU on two cards at once?** Yes, as long as both are supported by the same driver branch.
-Select both (`--gpu 1,2`).
-
-**My GPU is not detected as capable.** Run `./proxmox-installer.sh --lookup-gpu <id>`. If you know it works,
-use `--force-support Yes` or `--force-support Native` and please report it.
