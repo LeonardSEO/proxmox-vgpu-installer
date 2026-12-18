@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - tests/checker.browser.mjs
+      - tests/checker.test.mjs
       - index.html
       - checker/**
       - data/gpu_info.psv
@@ -34,6 +36,16 @@ jobs:
           cp -R index.html sitemap.xml checker _site/
           cp docs/social-preview.png _site/docs/
           cp data/gpu_info.psv data/drivers.tsv _site/data/
+      - name: Test the Pages artifact in Chrome
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+          mkdir -p "$RUNNER_TEMP/pages"
+          ln -s "$PWD/_site" "$RUNNER_TEMP/pages/proxmox-vgpu-installer"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/pages" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fs --retry 5 --retry-connrefused http://127.0.0.1:4173/proxmox-vgpu-installer/ -o /dev/null
+          node tests/checker.browser.mjs
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
