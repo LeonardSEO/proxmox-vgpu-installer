@@ -1,4 +1,5 @@
-"""Report NVIDIA PCI ID and vGPU release discrepancies without modifying catalogs."""
+"""Report NVIDIA PCI ID and vGPU release discrepancies and optionally prepare a draft."""
+import argparse
 import re
 from collections import defaultdict
 from html import escape
@@ -6,6 +7,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from release_notes_table import TableParser
+from gpu_proposals import KVM, PCI, kvm_models, nvidia_chips, propose
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 DEVICES = "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/README.md"
@@ -103,6 +105,9 @@ def catalog(name):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--propose", type=Path, metavar="BODY", help="Update local catalogs and write a PR body when changes exist")
+    args = parser.parse_args()
     products = devices(fetch(DEVICES))
     limits = matrix(fetch(MATRIX))
     local = {device: (name, status, branches.split(";"))
@@ -121,6 +126,13 @@ def main():
             print(" | ".join("---" for _ in headers))
             for row in rows:
                 print(" | ".join("<code>" + escape(str(cell)).replace("|", "&#124;") + "</code>" for cell in row))
+
+    if args.propose:
+        body = propose(DATA, local, drivers, products, limits,
+                       kvm_models(fetch(KVM)), nvidia_chips(fetch(PCI)))
+        if body:
+            sources = f" · [NVIDIA devices]({DEVICES}) · [vGPU matrix]({MATRIX})\n"
+            args.propose.write_text(body + sources, encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -30,3 +30,43 @@ class AuditTest(unittest.TestCase):
         for parse in (devices, matrix):
             with self.assertRaises(ValueError):
                 parse("<html>Unavailable</html>")
+
+
+class ProposalTest(unittest.TestCase):
+    def test_exact_kvm_device_and_complete_branches_only(self):
+        from gpu_proposals import additions, kvm_models, nvidia_chips
+        kvm = kvm_models("""<table><tr><th>GPU</th><th>Linux with KVM</th></tr>
+<tr><td>NVIDIA A</td></tr></table>""")
+        chips = nvidia_chips("10de  NVIDIA\n\t1234  GB203GL [A]\n1234  Other\n\t1234  GA100 [B]")
+        limits = {"NVIDIA A": ((19, 2), 20)}
+        products = {"1234": {"NVIDIA A"}}
+
+        def candidates(local, devices, models):
+            return list(additions(local, ["21.0", "20.1", "20.0", "19.2", "19.0"],
+                                  devices, limits, models, chips))
+
+        self.assertEqual(candidates({}, products, kvm), ["10de|1234|NVIDIA A|Native|20|GB203GL"])
+        self.assertFalse(candidates({"1234": ()}, products, kvm))
+        self.assertFalse(candidates({}, products, set()))
+        self.assertFalse(candidates({}, {"1234": {"NVIDIA A", "Other"}}, kvm))
+        self.assertFalse(candidates({}, {**products, "5678": {"NVIDIA A"}}, kvm))
+
+    def test_new_model_without_mapping_is_recorded_once(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from gpu_proposals import propose
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            baseline = data / "nvidia-vgpu-models.txt"
+            baseline.write_text("Old model\n")
+            args = (data, {}, [], {}, {"New model": ((21, 1), None)}, set(), {})
+            self.assertIn("New model", propose(*args))
+            self.assertEqual(baseline.read_text(), "New model\nOld model\n")
+            self.assertFalse((data / "gpu_info.psv").exists())
+            self.assertIsNone(propose(*args))
+
+    def test_invalid_sources_do_not_create_proposals(self):
+        from gpu_proposals import kvm_models, nvidia_chips
+        for parse in (kvm_models, nvidia_chips):
+            with self.assertRaises(ValueError):
+                parse("Unavailable")

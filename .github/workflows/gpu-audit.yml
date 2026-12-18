@@ -2,13 +2,15 @@ name: NVIDIA GPU catalog audit
 
 on:
   schedule:
-    - cron: '27 6 * * 1'
+    - cron: '27 6 * * *'
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - .github/workflows/gpu-audit.yml
       - tools/gpu_audit.py
+      - tools/gpu_proposals.py
+      - data/nvidia-vgpu-models.txt
       - tools/release_notes_table.py
       - tests/test_gpu_audit.py
       - data/gpu_info.psv
@@ -19,6 +21,11 @@ permissions:
 
 jobs:
   audit:
+    if: github.ref == 'refs/heads/main'
+    concurrency: nvidia-vgpu-proposals
+    permissions:
+      contents: write
+      pull-requests: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,4 +34,23 @@ jobs:
       - name: Test catalog comparisons
         run: PYTHONPATH=tools python3 -m unittest discover -s tests -p test_gpu_audit.py
       - name: Compare catalogs with NVIDIA
-        run: python3 tools/gpu_audit.py >> "$GITHUB_STEP_SUMMARY"
+        id: proposal
+        run: |
+          python3 tools/gpu_audit.py --propose "$RUNNER_TEMP/proposal.md" >> "$GITHUB_STEP_SUMMARY"
+          if ! git diff --quiet -- data/gpu_info.psv data/nvidia-vgpu-models.txt; then
+            node --test tests/checker.test.mjs
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open or refresh the draft
+        if: steps.proposal.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          base: main
+          branch: automation/nvidia-vgpu
+          draft: always-true
+          commit-message: "feat(catalog): track newly supported NVIDIA vGPU models"
+          title: "feat(catalog): track newly supported NVIDIA vGPU models"
+          body-path: ${{ runner.temp }}/proposal.md
+          add-paths: |
+            data/nvidia-vgpu-models.txt
+            data/gpu_info.psv
