@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NVIDIA GPU Compatibility Checker for Proxmox VE | vGPU Installer</title>
+  <meta name="description" content="Search NVIDIA GPUs by model or PCI ID. Check native vGPU support, community options, host drivers and kernel limits for Proxmox VE.">
+  <meta property="og:image" content="https://leonardseo.github.io/proxmox-vgpu-installer/docs/social-preview.png">
+  <link rel="stylesheet" href="checker/style.css">
+  <script type="module" src="checker/app.js"></script>
+</head>
+<body>
+  <header><nav>
+    <a href="./" class="brand"><b>&gt;_</b> Proxmox vGPU Installer</a>
+    <a href="https://github.com/LeonardSEO/proxmox-vgpu-installer">GitHub ↗</a>
+  </nav></header>
+  <main>
+    <section class="intro">
+      <h1>GPU Compatibility <span>Checker</span></h1>
+      <p>Find NVIDIA vGPU drivers and kernel limits for Proxmox VE.</p>
+    </section>
+    <form role="search">
+      <label class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" aria-label="Search by GPU model, PCI ID or chip" placeholder="Search by GPU model, PCI ID or chip" autocomplete="off">
+      </label>
+      <select aria-label="vGPU support" id="support">
+        <option value="">All support types</option>
+        <option value="Native">Native</option>
+        <option value="Yes">Community</option>
+        <option value="No">Unsupported</option>
+      </select>
+      <select aria-label="Proxmox kernel series" id="kernel"><option value="">All kernels</option></select>
+    </form>
+    <div class="examples">Try <button>Tesla T4</button><button>GTX 1080 Ti</button><button>10de:2236</button></div>
+    <div class="summary"><h2>GPU catalog</h2><output aria-live="polite">Loading…</output><button id="reset" hidden>Clear filters</button></div>
+    <p id="hint" hidden>Showing releases whose known maximum kernel covers your selection. Patch availability and host setup still matter.</p>
+    <div class="list">
+      <div class="columns" aria-hidden="true"><span>GPU model</span><span>PCI ID</span><span>Chip</span><span>vGPU support</span><span>Latest release</span></div>
+      <div id="results"></div>
+      <button id="more" hidden>Show more ↓</button>
+    </div>
+    <noscript>Enable JavaScript to search the catalog.</noscript>
+    <footer>
+      <p>Catalog matches are estimates. Check the installer for patch availability, kernel pinning and ZFS restrictions.</p>
+      <a href="data/gpu_info.psv">GPU database</a>
+      <a href="data/drivers.tsv">Driver catalog</a>
+      <a href="https://github.com/LeonardSEO/proxmox-vgpu-installer#quick-start">Installation guide ↗</a>
+    </footer>
+  </main>
+</body>
+</html>

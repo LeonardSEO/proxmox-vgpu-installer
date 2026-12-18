@@ -2,6 +2,10 @@
 
 Share one NVIDIA GPU across multiple virtual machines on **Proxmox VE 7, 8 or 9**. This Bash installer matches your GPU to a host driver, checks the Proxmox kernel and sets up the host for vGPU.
 
+**[Open the GPU Compatibility Checker →](https://leonardseo.github.io/proxmox-vgpu-installer/)**
+
+Search by model, PCI ID or chip. Filter by kernel series and expand a GPU to see matching host drivers. Community releases still require a matching patch.
+
 ![Example deployment with one NVIDIA GPU providing a separate vGPU to each of three Proxmox VMs](docs/vgpu-topology.svg)
 
 **[Quick start](#quick-start)** · [GPU compatibility](#gpu-compatibility) · [CLI options](#cli-options) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Changelog](CHANGELOG.md)

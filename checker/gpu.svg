@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="164" viewBox="0 0 360 164">
+  <defs>
+    <path id="blade" d="M-5-11Q-17-23-8-34Q2-38 13-34Q1-28 3-12Z" fill="#28463f" stroke="#96db65"/>
+    <g id="fan">
+      <circle r="41" fill="#0d1d24" stroke="#678c78"/>
+      <use href="#blade"/><use href="#blade" transform="rotate(45)"/><use href="#blade" transform="rotate(90)"/><use href="#blade" transform="rotate(135)"/>
+      <use href="#blade" transform="rotate(180)"/><use href="#blade" transform="rotate(225)"/><use href="#blade" transform="rotate(270)"/><use href="#blade" transform="rotate(315)"/>
+      <circle r="10" fill="#19312f" stroke="#a9e85e"/><circle r="4" fill="#a9e85e"/>
+    </g>
+  </defs>
+  <g fill="none" stroke="#436271" stroke-width="1.5">
+    <path d="M5 87h30l20-20h35M32 113l21-21h41M53 39h82l20-20h53l13-13h56M164 151h78l30-30h58M280 83h44l26-26M275 52h45l17-17"/>
+    <g fill="#a9e85e"><circle cx="5" cy="87" r="3"/><circle cx="277" cy="6" r="3"/><circle cx="337" cy="35" r="3"/><circle cx="350" cy="57" r="3"/></g>
+    <g transform="translate(77 42) skewY(-6)">
+      <path d="M0 0l-11-8h211l13 11M213 3v97H0l-11-8" fill="#284151"/>
+      <path d="M22 98v10h25V98m6 0v10h98V98" fill="#ff9945" stroke="#ff9945"/>
+      <path d="M24 104h124" stroke="#472f20" stroke-width="6" stroke-dasharray="1 4"/>
+      <rect width="213" height="98" rx="6" fill="#192b3a" stroke="#83a6ae" stroke-width="2"/>
+      <path d="M-24-9h19v118m-9-95v22m0 8v22" stroke="#ff9945" stroke-width="4"/>
+      <path d="M4 5h20m162 88h22m-115 0 27-88" stroke="#a9e85e" stroke-width="2"/>
+      <use href="#fan" x="55" y="49"/><use href="#fan" x="158" y="49"/>
+    </g>
+  </g>
+</svg>
