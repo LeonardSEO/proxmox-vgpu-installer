@@ -3,9 +3,17 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { matches, newestFirst, releases, rows } from '../checker/catalog.mjs'
 
-const load = name => readFileSync(new URL('../data/' + name, import.meta.url), 'utf8')
-const gpus = rows(load('gpu_info.psv'), 6)
-const drivers = rows(load('drivers.tsv'), 9)
+const load = name => rows(name, readFileSync(new URL('../data/' + name, import.meta.url), 'utf8'))
+const gpus = load('gpu_info.psv')
+const drivers = load('drivers.tsv')
+
+test('load driver rows with a populated or empty SHA256 column', () => {
+  const withHash = drivers.find(row => row[8])
+  assert.match(withHash[8], /^[a-f0-9]{64}$/i)
+  const emptyHash = [...withHash.slice(0, 8), '']
+  assert.deepEqual(rows('drivers.tsv', emptyHash.join('|')), [emptyHash])
+  assert.throws(() => rows('drivers.tsv', withHash.slice(0, 8).join('|')), /Invalid catalog format/)
+})
 
 test('match exact PCI IDs and preserve ambiguous model names', () => {
   for (const gpu of gpus) assert.ok(matches(gpu, '[' + gpu[0] + ':' + gpu[1] + ']'))

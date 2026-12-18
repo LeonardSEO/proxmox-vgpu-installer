@@ -9,10 +9,10 @@ const more = find('#more')
 const reset = find('#reset')
 const labels = { Native: 'Native', Yes: 'Community', No: 'Unsupported' }
 
-async function load(file, columns) {
+async function load(file) {
   const response = await fetch('data/' + file)
   if (!response.ok) throw new Error(file + ' unavailable')
-  return rows(await response.text(), columns)
+  return rows(file, await response.text())
 }
 
 function element(tag, text, className) {
@@ -106,7 +106,7 @@ function start(gpus, drivers) {
 }
 
 try {
-  start(...await Promise.all([load('gpu_info.psv', 6), load('drivers.tsv', 8)]))
+  start(...await Promise.all([load('gpu_info.psv'), load('drivers.tsv')]))
 } catch (error) {
   console.error(error)
   find('output').textContent = 'Catalog unavailable'

@@ -1,8 +1,10 @@
-export function rows(text, columns) {
+const columns = { 'gpu_info.psv': 6, 'drivers.tsv': 9 }
+
+export function rows(file, text) {
   const records = text.split(/\r?\n/).filter(line => line.trim() && !line.startsWith('#'))
     .map(line => line.split('|'))
-  if (!records.length || records.some(row => row.length !== columns)) {
-    throw new Error('Invalid catalog format')
+  if (!records.length || records.some(row => row.length !== columns[file])) {
+    throw new Error(`Invalid catalog format: ${file}`)
   }
   return records
 }
