@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   schedule:
     - cron: "0 6 * * 1"   # weekly: catches upstream changes (patch repo, base images)
@@ -19,6 +20,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -S style \
             proxmox-installer.sh lib/*.sh tests/*.sh tests/mocks/*.sh tools/*.sh tools/browser-lxc/*.sh
+      - name: Test merge policy
+        run: PYTHONPATH=tools python3 -m unittest discover -s tests -p test_codex_merge.py
       - name: python syntax
         run: python3 -m py_compile tools/*.py tools/browser-lxc/*.py
 

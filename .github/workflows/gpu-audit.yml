@@ -43,14 +43,14 @@ jobs:
             node --test tests/checker.test.mjs
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Open or refresh the draft
+      - name: Open or refresh the proposal
         id: draft
         if: steps.proposal.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           base: main
           branch: automation/nvidia-vgpu
-          draft: always-true
+          draft: false
           commit-message: "feat(catalog): track newly supported NVIDIA vGPU models"
           title: "feat(catalog): track newly supported NVIDIA vGPU models"
           body-path: ${{ runner.temp }}/proposal.md
