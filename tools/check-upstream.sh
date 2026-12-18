@@ -98,7 +98,8 @@ fi
 if curl -fsSL --max-time 30 "https://gitlab.com/api/v4/projects/polloloco%2Fvgpu-proxmox/repository/tree?per_page=100" -o "$TMP/patches" 2>/dev/null; then
     python3 -I -c 'import json,sys; print("\n".join(x["name"][:-6] for x in json.load(open(sys.argv[1])) if x["name"].endswith(".patch")))' "$TMP/patches" \
         | while read -r p; do
-            [[ "${p%%.*}" -ge 535 ]] || continue
+            [[ "$p" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || continue   # never feed remote names to arithmetic
+            (( 10#${p%%.*} >= 535 )) || continue
             grep -q "|$p|" "$CATALOG" || echo "::warning::Patch $p.patch exists upstream but host driver $p is not in data/drivers.tsv"
         done
 fi
