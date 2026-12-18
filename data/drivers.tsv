@@ -1,0 +1,71 @@
+# NVIDIA vGPU host driver catalog.
+#
+# One line per vGPU software release, newest first. Columns are separated by '|':
+#   branch | host_version | max_kernel | md5 | url | guest_linux | guest_windows | notes
+#
+#   branch         vGPU software release (e.g. 19.4). The major number is matched against the
+#                  "driver" column of gpu_info.psv to decide which GPUs a release supports.
+#   host_version   version inside NVIDIA-Linux-x86_64-<host_version>-vgpu-kvm.run
+#   max_kernel     newest Proxmox kernel series (major.minor) this release is known to build on.
+#                  Leave empty if unknown: the installer will then warn instead of pinning.
+#   md5            optional checksum of the original .run file (verified when present)
+#   url            optional download location (mega.nz or http/https). Empty means: obtain the file
+#                  from the NVIDIA Licensing Portal (https://ui.licensing.nvidia.com) and pass --file.
+#   guest_linux    matching guest driver version (Linux .run) - informational
+#   guest_windows  matching guest driver version (Windows) - informational
+#   notes          free text shown in the selection menu
+#
+# Add new releases here (or in drivers.local.tsv, which is not tracked and takes precedence).
+# No code change is needed to support a new release. vgpu_unlock patches are discovered
+# automatically from https://gitlab.com/polloloco/vgpu-proxmox (<host_version>.patch).
+#
+# max_kernel sources (Dec 2026): the Proxmox-tested matrix on
+#   https://pve.proxmox.com/wiki/NVIDIA_vGPU_on_Proxmox_VE#Software_Versions ("PVE-tested" in notes),
+#   otherwise the nearest tested release of the same branch or community reports. Please send corrections.
+# Host versions: NVIDIA's "Linux with KVM" release notes. Releases that only updated the guest
+# driver share the host version of the previous release (e.g. 21.0/21.1).
+21.1|620.70.04|7.3|||||PVE-tested: kernel 7.0/7.3
+21.0|620.70.04|7.3|||||same host driver as 21.1
+20.4|595.112.08|7.3|||||PVE-tested: kernel 7.0/7.3
+20.3|595.112.08|7.3|||||same host driver as 20.4
+20.2|595.91.04|7.0|||595.91.07|596.86|PVE-tested: kernel 7.0
+20.1|595.71.03|7.0|||||PVE-tested: kernel 7.0
+20.0|595.58.02|7.0|||595.58.03|595.97|PVE-tested: kernel 6.17/7.0
+19.8|580.196.09|7.3|||||PVE-tested: kernel 7.0/7.3; last release for V100, Quadro RTX 6000/8000, M10
+19.7|580.196.09|7.3|||||same host driver as 19.8
+19.6|580.178.05|7.0|||||
+19.5|580.159.01|7.0|||580.159.03|582.53|PVE-tested: kernel 7.0
+19.4|580.126.08|6.17|||580.126.09|582.16|PVE-tested: kernel 6.17
+19.3|580.105.06|6.14|||580.105.08|581.80|PVE-tested: kernel 6.14
+19.2|580.95.02|6.14|||580.95.05|581.42|PVE-tested: kernel 6.14
+19.1|580.82.02|6.14|||580.82.07|581.15|PVE-tested: kernel 6.14
+19.0|580.65.05|6.14|||580.65.06|580.88|PVE-tested: kernel 6.14
+18.6|570.211.01|6.14|||||
+18.5|570.195.02|6.14|||||
+18.4|570.172.07|6.14|||570.172.08|573.48|PVE-tested: kernel 6.14
+18.3|570.158.02|6.14|||570.158.01|573.39|PVE-tested: kernel 6.8/6.11/6.14
+18.2|570.148.06|6.14|||570.148.08|573.07|
+18.1|570.133.10|6.14|||||
+18.0|570.124.03|6.14|||||
+17.6|550.163.02|6.14|||550.163.01|553.74|
+17.5|550.144.02|6.11||||553.62|
+17.4|550.127.06|6.11|||||
+17.3|550.90.05|6.8|||||
+17.2|550.90.05|6.8|||||same host driver as 17.3
+17.1|550.54.16|6.5|||||
+17.0|550.54.10|6.5|5f5e312cbd5bb64946e2a1328a98c08d|https://mega.nz/file/JjtyXRiC#cTIIvOIxu8vf-RdhaJMGZAwSgYmqcVEKNNnRRJTwDFI|550.54.14|551.61|
+16.14|535.309.01|7.0|||535.309.01|539.72|Pascal/Maxwell: newest usable release
+16.13|535.288.01|6.14|||||
+16.12|535.274.03|6.14|||||
+16.11|535.261.04|6.14|||535.261.03|539.41|
+16.10|535.247.02|6.14|||535.247.01|539.28|
+16.9|535.230.02|6.14|||||
+16.8|535.216.01|6.8|||||
+16.7|535.183.04|6.8|||||
+16.6|535.183.04|6.8|||||same host driver as 16.7
+16.5|535.161.05|6.5|bad6e09aeb58942750479f091bb9c4b6|https://mega.nz/file/RvsyyBaB#7fe_caaJkBHYC6rgFKtiZdZKkAvp7GNjCSa8ufzkG20|||
+16.4|535.161.05|6.5|bad6e09aeb58942750479f091bb9c4b6|https://mega.nz/file/RvsyyBaB#7fe_caaJkBHYC6rgFKtiZdZKkAvp7GNjCSa8ufzkG20|535.161.07|538.33|same host driver as 16.5
+16.3|535.154.02|6.5|||||
+16.2|535.129.03|6.5|0048208a62bacd2a7dd12fa736aa5cbb|https://mega.nz/file/EyEXTbbY#J9FUQL1Mo4ZpNyDijStEH4bWn3AKwnSAgJEZcxUnOiQ|535.129.03|537.70|
+16.1|535.104.06|6.5|1020ad5b89fa0570c27786128385ca48|https://mega.nz/file/wy1WVCaZ#Yq2Pz_UOfydHy8nC_X_nloR4NIFC1iZFHqJN0EiAicU|535.104.05|537.13|
+16.0|535.54.06|6.5|b892f75f8522264bc176f5a555acb176|https://mega.nz/file/xrNCCAaT#UuUjqRap6urvX4KA1m8-wMTCW5ZwuWKUj6zAB4-NPSo|535.54.03|536.25|
