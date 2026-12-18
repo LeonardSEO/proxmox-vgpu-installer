@@ -90,3 +90,8 @@ footer a { display: inline-block; margin: 10px 16px 0 0 }
   summary { font-size: 14px }
   td, th { font-size: 12px }
 }
+.guide { margin-top: 40px; max-width: 76ch }
+.guide h3 { margin: 20px 0 0; font-size: 17px }
+.guide p { margin-top: 8px }
+.guide strong { color: #f3f7fa }
+.guide code { color: var(--lime) }

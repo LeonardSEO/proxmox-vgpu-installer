@@ -13,7 +13,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: shellcheck
         run: |
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -S style \
@@ -28,7 +28,7 @@ jobs:
         image: ["debian:trixie", "debian:bookworm", "debian:bullseye"]   # PVE 9, 8, 7
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # bullseye (PVE 7) is EOL; its mirrors may be incomplete, so tests skip what they cannot run
       - run: apt-get update -qq && apt-get install -y -qq python3 openssl unzip git >/dev/null || true
       - run: bash tests/run-tests.sh
@@ -36,7 +36,7 @@ jobs:
   data:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate data files
         run: |
           awk -F'|' '!/^#/ && NF != 6 { print FILENAME": line "NR": expected 6 columns"; bad=1 } END { exit bad }' data/gpu_info.psv

@@ -3,9 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NVIDIA GPU Compatibility Checker for Proxmox VE | vGPU Installer</title>
-  <meta name="description" content="Search NVIDIA GPUs by model or PCI ID. Check native vGPU support, community options, host drivers and kernel limits for Proxmox VE.">
+  <title>NVIDIA vGPU Compatibility Checker for Proxmox VE</title>
+  <meta name="description" content="Look up an NVIDIA GPU by model or PCI ID. Compare native and community vGPU support, host drivers and kernel limits for Proxmox VE 7, 8 and 9.">
+  <link rel="canonical" href="https://leonardseo.github.io/proxmox-vgpu-installer/">
+  <link rel="icon" href="checker/gpu.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://leonardseo.github.io/proxmox-vgpu-installer/">
+  <meta property="og:title" content="NVIDIA vGPU Compatibility Checker for Proxmox VE">
+  <meta property="og:description" content="Search by GPU model or PCI ID and filter NVIDIA vGPU drivers by Proxmox kernel series.">
   <meta property="og:image" content="https://leonardseo.github.io/proxmox-vgpu-installer/docs/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Proxmox VE host sharing an NVIDIA GPU across three virtual machines">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "NVIDIA vGPU Compatibility Checker for Proxmox VE",
+      "url": "https://leonardseo.github.io/proxmox-vgpu-installer/",
+      "description": "Check NVIDIA vGPU support, host driver releases and maximum kernel versions by GPU model or PCI ID.",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Any",
+      "browserRequirements": "Requires JavaScript",
+      "inLanguage": "en",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    }
+  </script>
   <link rel="stylesheet" href="checker/style.css">
   <script type="module" src="checker/app.js"></script>
 </head>
@@ -41,6 +65,19 @@
       <button id="more" hidden>Show more ↓</button>
     </div>
     <noscript>Enable JavaScript to search the catalog.</noscript>
+    <section class="guide">
+      <h2>How to check NVIDIA vGPU support on Proxmox VE</h2>
+      <p>Run <code>lspci -nn</code> on your Proxmox host. Search for the PCI ID in brackets, such as
+        <code>10de:1eb8</code> for a Tesla T4. An exact ID helps distinguish cards with similar names.</p>
+      <h3>Which cards support vGPU?</h3>
+      <p><strong>Native</strong> cards such as the Tesla P40 and A10 support vGPU directly.
+        <strong>Community</strong> cards such as the GeForce GTX 1080 Ti require vgpu_unlock and a matching patch.
+        <strong>Unsupported</strong> means the catalog lists no vGPU support for that device.</p>
+      <h3>Which driver matches my Proxmox kernel?</h3>
+      <p>Run <code>uname -r</code> and select the first two version numbers. For example, choose
+        <strong>Kernel 6.8</strong> for <code>6.8.12-4-pve</code>. Expand your GPU to compare releases.
+        The maximum kernel is the highest series recorded for that driver, not a guarantee for every host.</p>
+    </section>
     <footer>
       <p>Catalog matches are estimates. Check the installer for patch availability, kernel pinning and ZFS restrictions.</p>
       <a href="data/gpu_info.psv">GPU database</a>
