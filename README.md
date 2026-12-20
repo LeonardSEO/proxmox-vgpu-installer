@@ -243,3 +243,7 @@ Run the tests in disposable containers because they modify `/etc`. They run the 
 every bug you fix.
 
 See the [troubleshooting guide](docs/TROUBLESHOOTING.md) for common problems and the [changelog](CHANGELOG.md) for release history.
+
+## License
+
+LeonardSEO’s original contributions are licensed under [MITNC-1.0](LICENSE). Upstream material remains under [MIT](LICENSE).

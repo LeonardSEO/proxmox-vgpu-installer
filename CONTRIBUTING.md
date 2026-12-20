@@ -20,4 +20,4 @@ tests/docker-test.sh
 
 The wrapper runs ShellCheck and exercises the installer with mocked Proxmox commands. Run the suite in disposable containers because it writes to `/etc`. In your pull request, list the checks you ran and identify any results from physical hardware separately.
 
-Please follow the [code of conduct](CODE_OF_CONDUCT.md). Contributions are covered by the [MIT license](LICENSE).
+Please follow the [code of conduct](CODE_OF_CONDUCT.md). See [LICENSE](LICENSE) for the terms covering this fork and its upstream material.
